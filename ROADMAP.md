@@ -1,9 +1,17 @@
 # Sound-Barrier roadmap
 
-Decisions taken on what is left to do (2026-09-28). The design of what exists is in
-[ARCHITECTURE.md](ARCHITECTURE.md); this file tracks what is planned, in order.
+Decisions taken on what is left to do (first written 2026-09-28, checked against the code
+2026-11-05). The design of what exists is in [ARCHITECTURE.md](ARCHITECTURE.md); this file
+tracks what is planned, in order. Released: 1.0.0 (2026-09-30), 2.0.0 (2026-10-06).
 
-## Done (2026-09-28) and to do
+## Still to do
+
+- **Server player follow-ups** (6.11): scrobbles and audiobook bookmarks of what it
+  plays, its stream key kept across server restarts (today a new random key at each
+  start), several server players per user (tied to the Players).
+- Then the "Maybe later" list below, when wanted.
+
+## Done and to do
 
 ### 1. Subsonic API gaps
 
@@ -46,16 +54,16 @@ Decisions taken on what is left to do (2026-09-28). The design of what exists is
 
 ### 5. Discography
 
-1. **Artist action bar and missing albums** (spec:
+1. ✅ **Artist action bar and missing albums** (spec:
    [docs/specs/missing-albums.md](docs/specs/missing-albums.md)): "Play all", "Add to
    queue", "Play next" and a "Missing albums" view on the artist page, from the artist's
    MusicBrainz discography, filtered by release type combination (only "Album" by default,
    saved in the user preferences).
-2. **Plugins and album search links** (spec:
+2. ✅ **Plugins and album search links** (spec:
    [docs/specs/album-sources.md](docs/specs/album-sources.md)): embedded plugins with their
    own settings; the first one gives admins search links (GET or POST, icons) for missing
    albums.
-3. **New releases** (Library Management): recent (1 to 12 months) and upcoming releases of
+3. ✅ **New releases** (Library Management): recent (1 to 12 months) and upcoming releases of
    every album artist that the library does not have, from their MusicBrainz discographies
    refreshed daily by a background job (progress shown on the page).
 
@@ -71,7 +79,7 @@ Decisions taken on what is left to do (2026-09-28). The design of what exists is
    playing" view (player bar button or cover) with synced lyrics following the song
    (click a line to jump there) and a frequency visualizer; a small visualizer can also
    show in the player bar.
-3. **Import page**: "Analyzing…" while the "In library" badges are computed; results
+3. ✅ **Import page**: "Analyzing…" while the "In library" badges are computed; results
    kept a day (data folder) unless the folders or the library change.
 4. ✅ **Podcasts and audiobooks** (spec: [docs/specs/podcasts-audiobooks.md](docs/specs/podcasts-audiobooks.md)):
    their own optional folders (Settings → Library, Docker `/podcasts`, `/audiobooks`) and
@@ -129,12 +137,41 @@ Decisions taken on what is left to do (2026-09-28). The design of what exists is
     there (queue entries named by key). Replaces the "Remote control" page.
 11. ✅ **Server player**: plays on the server as an endless MP3 stream (ffmpeg), cast to a
     Chromecast from the web UI or opened in VLC / a radio app; a remote control target like
-    a tab; "play even when nobody listens". Later: scrobbles and bookmarks of what it plays,
-    its stream key kept across restarts, several per user (tied to the Players).
+    a tab; "play even when nobody listens". Its stream URL takes options (quality 64–320
+    kbps, the buffer sent on connect, the title in the stream for radio apps) built in a
+    "Stream URL" dialog; the player bar shows its listener count; a Now playing page
+    (`/radio/<key>`, card or banner, many display options) and `GET /api/stream/<key>/info`
+    (JSON or plain text) show what it plays for a screen or another page.
+    Later (see "Still to do"): scrobbles and bookmarks of what it plays, its stream key
+    kept across restarts, several per user (tied to the Players).
     The TV's Now playing screen (`frontend/public/cast/`) goes through DashCast (a
     published receiver) or is mirrored by Chrome from the computer; "Cast audio only" and
     the browser's tab cast stay local. No Cast app of our own (dropped: nothing it adds
     that these do not cover, and a Google registration for every server).
+12. ✅ **Following the same book everywhere** (2.0): audiobook and podcast bookmarks
+    followed across devices (the device that moved them shown, "Undo"; saves from an
+    outdated position refused); the position restored on iPhones (Safari's stuck seeks
+    retried); the chapter playing, "Chapter n of N" and the time left in the player bar.
+13. ✅ **Lighter animations** (My account → Player, per browser): visualizers and lyrics
+    drawn 20 times a second; lyrics no longer animate while paused. About → "Player
+    diagnostics": the audio's recent events as a log.
+
+### 7. Discovery
+
+1. ✅ **Artists outside the library** (2026-11-05): the similar artists the library does
+   not have are links too (dashed chip, ↗) to `/artists/external/<name>`: the same
+   "About" panel as library artists (Last.fm biography, tags, listeners, similar
+   artists, picture), the top songs with their popularity, a 30-second Deezer preview
+   each (one at a time; it pauses this browser's own player, never a remote / server one,
+   and nothing resumes by itself; previews looked up when played, nothing stored) and the
+   albums each song is on, then the albums (MusicBrainz) like Missing albums, with the
+   album search links for admins. A click on a song's albums filters the albums to them
+   ("Clear filter" goes back). The page shows each part as soon as it is loaded.
+2. ✅ **"Show all" in Top songs** of library artists: a one-off button (not remembered)
+   showing Last.fm's top 10, owned or not; the songs to discover get an accent stripe, a
+   preview and their albums (a click opens Missing albums filtered to them). Greyed out,
+   "Nothing more to discover here", when the library has the whole top 10. Remasters
+   ("Zombie - 2025 Remastered") are the same song as the original.
 
 ## Maybe later
 
