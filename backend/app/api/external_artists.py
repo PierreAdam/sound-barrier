@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse
 
 from app.api.deps import AdminCaller, ApiModel, CurrentCaller, DbSession, cipher
 from app.api.discography import DiscographyOut, PluginLinksOut, discography_out
-from app.api.external import SimilarArtistOut
+from app.api.external import PreviewOut, SimilarArtistOut, TrackAlbumsOut, track_albums_out
 from app.api.plugins import link_out
 from app.core.config import Settings
 from app.external import ExternalServiceError, musicbrainz
@@ -118,18 +118,6 @@ async def get_external_discography(
     return discography_out(found, caller.user.is_admin)
 
 
-class TrackAlbumOut(ApiModel):
-    mbid: str
-    title: str
-    category: str  # e.g. "album", "album+live"
-    first_release_date: str | None
-
-
-class TrackAlbumsOut(ApiModel):
-    title: str
-    albums: list[TrackAlbumOut]  # the original album first; empty: unknown
-
-
 @router.get("/{artist_id}/track-albums")
 async def get_track_albums(
     artist_id: uuid.UUID, request: Request, _: CurrentCaller, session: DbSession
@@ -140,21 +128,7 @@ async def get_track_albums(
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown artist")
     await session.commit()
-    return [
-        TrackAlbumsOut(
-            title=track.title,
-            albums=[
-                TrackAlbumOut(
-                    mbid=g.mbid,
-                    title=g.title,
-                    category=musicbrainz.category(g.primary_type, g.secondary_types),
-                    first_release_date=g.first_release_date,
-                )
-                for g in track.albums
-            ],
-        )
-        for track in found
-    ]
+    return track_albums_out(found)
 
 
 @router.get("/{artist_id}/discography/{group}/links")
@@ -210,10 +184,6 @@ async def external_artist_picture(
     return FileResponse(
         path, media_type=content_type, headers={"Cache-Control": "private, max-age=2592000"}
     )
-
-
-class PreviewOut(ApiModel):
-    url: str | None  # Deezer's 30-second preview (expires after a few hours); None: none
 
 
 @router.get("/{artist_id}/preview")

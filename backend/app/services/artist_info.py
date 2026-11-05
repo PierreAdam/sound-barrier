@@ -9,9 +9,11 @@ only offers what can be played.
 import asyncio
 import logging
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import httpx
 from cryptography.fernet import InvalidToken
@@ -33,6 +35,7 @@ logger = logging.getLogger(__name__)
 REFRESH_AFTER = timedelta(days=30)
 RETRY_AFTER = timedelta(days=1)  # after a failure
 TOP_TRACKS_FETCHED = 50
+TOP_TRACKS_SHOWN = 10  # "Show all" on the artist page: Last.fm's top songs, owned or not
 
 
 @dataclass
@@ -40,6 +43,15 @@ class SimilarArtist:
     name: str
     artist_id: uuid.UUID | None  # in the library
     mbid: str | None = None  # MusicBrainz artist id (Last.fm's)
+
+
+@dataclass
+class TopTrack:
+    """One of Last.fm's top songs, with the library's song when it has it."""
+
+    title: str
+    listeners: int
+    song: SongEntry | None
 
 
 @dataclass
@@ -57,6 +69,8 @@ class ArtistDetails:
     biography: str | None = None
     similar: list[SimilarArtist] = field(default_factory=list[SimilarArtist])
     top_songs: list[SongEntry] = field(default_factory=list[SongEntry])
+    top_songs_listeners: list[int] = field(default_factory=list[int])  # same order
+    top_tracks: list[TopTrack] = field(default_factory=list[TopTrack])  # Last.fm's top 10
     picture: PictureCredit | None = None
     error: str | None = None  # last fetching problem (for admins)
 
@@ -129,7 +143,10 @@ async def _refresh_lastfm(
     row.summary = (found.summary or None) if found else None
     row.biography = (found.biography or None) if found else None
     row.similar = [{"name": s.name, "mbid": s.mbid} for s in found.similar] if found else []
-    row.top_tracks = [{"title": t.title, "mbid": t.mbid, "playcount": t.playcount} for t in tracks]
+    row.top_tracks = [
+        {"title": t.title, "mbid": t.mbid, "playcount": t.playcount, "listeners": t.listeners}
+        for t in tracks
+    ]
     row.info_error = None
     row.info_fetched_at = now
 
@@ -200,25 +217,59 @@ async def similar_in_library(
     ]
 
 
-def _match_top_songs(
-    tracks: list[dict[str, str | int | None]], songs: list[SongEntry], limit: int
-) -> list[SongEntry]:
+def _matcher(songs: list[SongEntry]) -> Callable[[dict[str, Any]], SongEntry | None]:
+    """Finds the library's song of a top track: by recording id, else by title."""
     by_recording = {s.song.mbz_recording_id: s for s in songs if s.song.mbz_recording_id}
     by_title: dict[str, SongEntry] = {}
     for song in songs:  # the first one wins (oldest album)
         by_title.setdefault(title_key(song.song.title), song)
-    result: list[SongEntry] = []
-    used: set[uuid.UUID] = set()
-    for track in tracks:
+
+    def find(track: dict[str, Any]) -> SongEntry | None:
         mbid = track.get("mbid")
         found = by_recording.get(str(mbid)) if mbid else None
-        found = found or by_title.get(title_key(str(track["title"])))
+        return found or by_title.get(title_key(str(track["title"])))
+
+    return find
+
+
+def _match_top_songs(
+    tracks: list[dict[str, Any]], songs: list[SongEntry], limit: int
+) -> list[tuple[SongEntry, int]]:
+    """The library's songs among the top tracks, most popular first (with listeners)."""
+    find = _matcher(songs)
+    result: list[tuple[SongEntry, int]] = []
+    used: set[uuid.UUID] = set()
+    for track in tracks:
+        found = find(track)
         if found is not None and found.song.id not in used:
             used.add(found.song.id)
-            result.append(found)
+            result.append((found, int(track.get("listeners") or 0)))
             if len(result) >= limit:
                 break
     return result
+
+
+def unique_top(tracks: list[dict[str, Any]], limit: int = TOP_TRACKS_SHOWN) -> list[dict[str, Any]]:
+    """The first `limit` top tracks, each song once ("Zombie" and "Zombie - 2025
+    Remastered" are listed apart by Last.fm)."""
+    seen: set[str] = set()
+    result: list[dict[str, Any]] = []
+    for track in tracks:
+        key = title_key(str(track["title"]))
+        if key not in seen:
+            seen.add(key)
+            result.append(track)
+            if len(result) >= limit:
+                break
+    return result
+
+
+def _top_tracks(tracks: list[dict[str, Any]], songs: list[SongEntry]) -> list[TopTrack]:
+    """Last.fm's top songs, owned or not, each with the library's song if any."""
+    find = _matcher(songs)
+    return [
+        TopTrack(str(t["title"]), int(t.get("listeners") or 0), find(t)) for t in unique_top(tracks)
+    ]
 
 
 async def get(
@@ -243,7 +294,10 @@ async def get(
 
     row = await info_row(session, artist_id)
     now = datetime.now(UTC)
-    if key and (refresh or stale(row.info_fetched_at, row.info_error is not None, now)):
+    # Top tracks cached before listeners were kept: fetched again once.
+    old_tracks = bool(row.top_tracks) and "listeners" not in row.top_tracks[0]
+    info_stale = stale(row.info_fetched_at, row.info_error is not None, now)
+    if key and (refresh or info_stale or old_tracks):
         await _refresh_lastfm(row, artist, http, key, now)
     picture_stale = stale(row.picture_fetched_at, row.picture_error is not None, now)
     if source and (refresh or picture_stale or row.picture_source not in (None, source)):
@@ -266,7 +320,10 @@ async def get(
         details.biography = row.biography
         details.similar = await similar_in_library(session, row.similar)
         songs = await browsing.artist_songs(session, user, artist_id)
-        details.top_songs = _match_top_songs(row.top_tracks, songs, top_songs)
+        matched = _match_top_songs(row.top_tracks, songs, top_songs)
+        details.top_songs = [song for song, _ in matched]
+        details.top_songs_listeners = [listeners for _, listeners in matched]
+        details.top_tracks = _top_tracks(row.top_tracks, songs)
     if source and row.picture_source == source and row.picture_fetched_at is not None:
         details.picture = PictureCredit(
             PROVIDERS[source].label,

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { api } from "../../api/native";
 import { useLocalPlayer } from "../../player/PlayerContext";
 
 export interface PreviewState {
@@ -14,10 +13,15 @@ export interface PreviewState {
  * The 30-second previews (Deezer) of an artist's top songs: one at a time, in an audio
  * element of this page (not the main player). Starting one pauses this tab's own player;
  * the main player starting pauses the preview. Remote / server playback is left alone,
- * and nothing resumes by itself.
+ * and nothing resumes by itself. `key`: the artist (everything stops when it changes);
+ * `lookup`: a fresh preview link for a song (null: none).
  */
-export function usePreviews(artistId: string | null) {
+export function usePreviews(key: string, lookup: (title: string) => Promise<{ url: string | null }>) {
   const local = useLocalPlayer();
+  const lookupRef = useRef(lookup);
+  useEffect(() => {
+    lookupRef.current = lookup;
+  });
   const localPlaying = useSyncExternalStore(local.subscribe, () => local.getSnapshot().playing);
   const audio = useRef<HTMLAudioElement | null>(null);
   const [state, setState] = useState<PreviewState | null>(null);
@@ -37,7 +41,7 @@ export function usePreviews(artistId: string | null) {
       setState(null);
       setUnavailable(new Set());
     },
-    [artistId],
+    [key],
   );
 
   const element = useCallback((): HTMLAudioElement => {
@@ -74,7 +78,6 @@ export function usePreviews(artistId: string | null) {
 
   const toggle = useCallback(
     async (title: string) => {
-      if (!artistId) return;
       setError(null);
       const player = element();
       if (state?.title === title && state.status !== "loading") {
@@ -89,7 +92,7 @@ export function usePreviews(artistId: string | null) {
       player.pause();
       setState({ title, status: "loading", position: 0, duration: 30 });
       try {
-        const { url } = await api.getPreview(artistId, title);
+        const { url } = await lookupRef.current(title);
         if (audio.current !== player) return; // left meanwhile
         if (!url) {
           setUnavailable((current) => new Set(current).add(title));
@@ -104,7 +107,7 @@ export function usePreviews(artistId: string | null) {
         setError(e instanceof Error ? e.message : String(e));
       }
     },
-    [artistId, element, local, state],
+    [element, local, state],
   );
 
   /** Moves within the current preview (`fraction` of its length). */

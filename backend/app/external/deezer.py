@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 
-from app.core.text import normalize, title_key
+from app.core.text import normalize, song_title, title_key
 from app.external import ExternalServiceError
 
 SEARCH_URL = "https://api.deezer.com/search/track"
@@ -24,7 +24,7 @@ async def preview(http: httpx.AsyncClient, artist: str, title: str) -> str | Non
     none."""
     # A plain search: Deezer's "artist:... track:..." syntax finds nothing for this
     # endpoint. The results are checked below (same artist, same title).
-    query = f"{artist} {title}"
+    query = f"{artist} {song_title(title)}"
     try:
         response = await http.get(SEARCH_URL, params={"q": query, "limit": "10"})
         results: list[dict[str, Any]] = response.json().get("data") or []

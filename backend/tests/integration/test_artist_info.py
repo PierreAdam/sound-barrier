@@ -193,7 +193,16 @@ async def test_artist_info_and_picture(
         similar = {s["name"]: s["id"] for s in info["similar"]}
         assert similar["Deaf Election"] is not None and similar["Unknown Band"] is None
         # Top tracks of the library only, in Last.fm's order ("(Live)" is ignored).
-        assert [s["title"] for s in info["topSongs"]] == ["Go into the Water", "Murmaider"]
+        assert [s["song"]["title"] for s in info["topSongs"]] == [
+            "Go into the Water",
+            "Murmaider",
+        ]
+        # "Show all": Last.fm's top songs, owned or not.
+        assert [(t["title"], t["song"] and t["song"]["title"]) for t in info["topTracks"]] == [
+            ("Not In The Library", None),
+            ("Go Into the Water (Live)", "Go into the Water"),
+            ("Murmaider", "Murmaider"),
+        ]
         assert info["error"] is None
 
         # Cached: the next visit asks nobody.

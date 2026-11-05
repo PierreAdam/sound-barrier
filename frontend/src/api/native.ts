@@ -440,6 +440,13 @@ export interface ExternalSettingsUpdate {
   dashcast?: boolean;
 }
 
+/** One of Last.fm's top songs of an artist, with the library's song when owned. */
+export interface TopTrack {
+  title: string;
+  listeners: number;
+  song: Child | null;
+}
+
 /** A similar artist (Last.fm): `id` when in the library, else its own page by name / mbid. */
 export interface SimilarArtist {
   name: string;
@@ -453,7 +460,8 @@ export interface ArtistInfo {
   summary: string | null;
   biography: string | null;
   similar: SimilarArtist[];
-  topSongs: Child[]; // songs of the library, most popular first
+  topSongs: { song: Child; listeners: number }[]; // songs of the library, most popular first
+  topTracks: TopTrack[]; // Last.fm's top 10, owned or not ("Show all")
   picture: { source: string; pageUrl: string | null; coverArt: string } | null;
   error: string | null; // admins only
 }
@@ -838,6 +846,15 @@ export const api = {
   setExternalSettings: (settings: ExternalSettingsUpdate) =>
     request<ExternalSettings>("PUT", "/external/settings", settings),
   getArtistInfo: (artistId: string) => request<ArtistInfo>("GET", `/artists/${artistId}/info`),
+  /** A fresh 30-second preview (Deezer) of one of the artist's top songs, null: none. */
+  getTopSongPreview: (artistId: string, title: string) =>
+    request<{ url: string | null }>("GET", `/artists/${artistId}/preview?title=${encodeURIComponent(title)}`),
+  /** The albums these top songs are on (slow the first time: MusicBrainz, one song per second). */
+  getTopSongAlbums: (artistId: string, titles: string[]) =>
+    request<{ title: string; albums: TrackAlbum[] }[]>(
+      "GET",
+      `/artists/${artistId}/track-albums?${titles.map((t) => `title=${encodeURIComponent(t)}`).join("&")}`,
+    ),
   refreshArtistInfo: (artistId: string) => request<ArtistInfo>("POST", `/artists/${artistId}/info/refresh`),
   getDiscography: (artistId: string) => request<Discography>("GET", `/artists/${artistId}/discography`),
   refreshDiscography: (artistId: string) =>

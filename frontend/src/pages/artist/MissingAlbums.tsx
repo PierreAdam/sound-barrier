@@ -12,6 +12,26 @@ const DEFAULT_CATEGORIES = ["album"];
 export const musicbrainzUrl = (kind: "artist" | "release-group", mbid: string) => `https://musicbrainz.org/${kind}/${mbid}`;
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** The albums shown limited to those a song is on (a click on a top song's album). */
+export interface SongFilter {
+  title: string;
+  albums: ReadonlySet<string>; // release group ids
+}
+
+/** Replaces the categories while a song filter is on, with the way back to them. */
+export function SongFilterBar({ filter, onClear }: { filter: SongFilter; onClear(): void }) {
+  return (
+    <div className="discography__song-filter">
+      <span>
+        Albums with <strong>“{filter.title}”</strong> <span className="text-muted">({filter.albums.size})</span>
+      </span>
+      <button className="button button--ghost" type="button" onClick={onClear}>
+        Clear filter
+      </button>
+    </div>
+  );
+}
+
 /** Where the covers of a discography and the ways to find its albums come from. */
 export interface ReleaseSource {
   coverUrl(mbid: string): string;
@@ -30,7 +50,19 @@ export function libraryArtistSource(artistId: string): ReleaseSource {
  * The artist's discography on MusicBrainz, by category ("Album", "Album + Live"...), with
  * what the library already has. The chosen categories are a preference of the user.
  */
-export function MissingAlbums({ artistId, name, admin }: { artistId: string; name: string; admin: boolean }) {
+export function MissingAlbums({
+  artistId,
+  name,
+  admin,
+  filter = null,
+  onClearFilter,
+}: {
+  artistId: string;
+  name: string;
+  admin: boolean;
+  filter?: SongFilter | null; // only the albums of a top song
+  onClearFilter?: () => void;
+}) {
   const [discography, setDiscography] = useState<Discography | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -127,15 +159,19 @@ export function MissingAlbums({ artistId, name, admin }: { artistId: string; nam
 
   return (
     <section className="discography">
-      <CategoryFilter
-        categories={discography.categories.map((c) => ({
-          key: c.key,
-          label: c.label,
-          count: `${c.missing}/${c.total}`,
-          title: `${c.missing} missing of ${c.total}`,
-        }))}
-      />
-      <DiscographySections source={source} discography={discography} admin={admin} />
+      {filter && onClearFilter ? (
+        <SongFilterBar filter={filter} onClear={onClearFilter} />
+      ) : (
+        <CategoryFilter
+          categories={discography.categories.map((c) => ({
+            key: c.key,
+            label: c.label,
+            count: `${c.missing}/${c.total}`,
+            title: `${c.missing} missing of ${c.total}`,
+          }))}
+        />
+      )}
+      <DiscographySections source={source} discography={discography} admin={admin} only={filter?.albums} />
       <div className="discography__footer">
         <p className="credit">
           Discography from{" "}
@@ -256,14 +292,14 @@ export function DiscographySections({
 
   return (
     <>
-      {missing === 0 && !external && <p className="text-muted">Nothing missing in these categories: the library has them all.</p>}
+      {missing === 0 && !external && !only && <p className="text-muted">Nothing missing in these categories: the library has them all.</p>}
       {shown.map((category) => {
         const inCategory = groups.filter((group) => group.category === category.key);
         return (
           <div key={category.key} className="discography__section">
             <h3 className="discography__title">
               {category.label}{" "}
-              <span className="text-muted">({external ? inCategory.length : `${category.missing} missing`})</span>
+              <span className="text-muted">({external || only ? inCategory.length : `${category.missing} missing`})</span>
             </h3>
             <ul className="album-grid">
               {inCategory.map((group) => (

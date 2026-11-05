@@ -33,13 +33,25 @@ def index_letter(sort_name: str) -> str:
 
 _BRACKETS = re.compile(r"[\(\[].*?[\)\]]")
 _PUNCTUATION = re.compile(r"[^\w\s]")
+# "Zombie - 2025 Remastered", "Linger - Remastered 2026", "Dreams - Remaster" (Last.fm
+# and streaming services write remasters so).
+_REMASTER = re.compile(
+    r"\s+-\s+(?:\d{4}\s+)?(?:digital(?:ly)?\s+)?remaster(?:ed)?(?:\s+\d{4})?(?:\s+version)?\s*$",
+    re.IGNORECASE,
+)
+
+
+def song_title(title: str) -> str:
+    """The title without a remaster suffix ("Zombie - 2025 Remastered" -> "Zombie"), to
+    search for the song elsewhere."""
+    return _REMASTER.sub("", title).strip() or title
 
 
 def title_key(title: str) -> str:
-    """Matching form of a song or album title: "Blinded by Fear (Remastered)" and
-    "Blinded By Fear" are the same song, "Deceiver of the Gods [Deluxe Edition]" and
-    "Deceiver of the Gods" the same album."""
-    return normalize(_PUNCTUATION.sub(" ", _BRACKETS.sub(" ", title)))
+    """Matching form of a song or album title: "Blinded by Fear (Remastered)",
+    "Blinded by Fear - 2025 Remastered" and "Blinded By Fear" are the same song,
+    "Deceiver of the Gods [Deluxe Edition]" and "Deceiver of the Gods" the same album."""
+    return normalize(_PUNCTUATION.sub(" ", _BRACKETS.sub(" ", song_title(title))))
 
 
 def natural_key(value: str) -> list[tuple[int, int | str]]:

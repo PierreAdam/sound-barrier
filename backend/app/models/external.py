@@ -62,6 +62,13 @@ class ArtistInfo(Base):
     )
     discography_fetched_at: Mapped[datetime | None]  # also when the artist was not found
     discography_error: Mapped[str | None]
+    # Top track title (core.text.title_key) -> its release groups (services/top_songs.py),
+    # for the artist id `track_albums_mbid`.
+    track_albums: Mapped[dict[str, list[str]]] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
+    track_albums_mbid: Mapped[str | None]
+    track_albums_fetched_at: Mapped[datetime | None]
 
 
 class ExternalArtist(Base):

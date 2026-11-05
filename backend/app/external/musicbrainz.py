@@ -19,6 +19,7 @@ API_URL = "https://musicbrainz.org/ws/2"
 PAGE_SIZE = 100
 MAX_PAGES = 5  # 500 release groups: enough for any real discography
 SEARCH_LIMIT = 5
+BUSY_RETRIES = 2  # answers "503 busy" tried again (after a pause) before giving up
 
 # Display order of the categories (as on the MusicBrainz artist page).
 PRIMARY_TYPES = ("album", "single", "ep", "broadcast", "other")
@@ -81,15 +82,20 @@ def parse_mbid(value: str) -> str | None:
 
 async def _get(http: httpx.AsyncClient, path: str, params: dict[str, str]) -> dict[str, Any] | None:
     """The JSON answer, None when MusicBrainz does not know this id (404)."""
-    await LIMITER.wait()
-    try:
-        response = await http.get(f"{API_URL}/{path}", params={**params, "fmt": "json"})
-    except httpx.HTTPError as error:
-        raise ExternalServiceError(f"MusicBrainz is not reachable: {error}") from error
+    for attempt in range(BUSY_RETRIES + 1):
+        await LIMITER.wait()
+        try:
+            response = await http.get(f"{API_URL}/{path}", params={**params, "fmt": "json"})
+        except httpx.HTTPError as error:
+            raise ExternalServiceError(f"MusicBrainz is not reachable: {error}") from error
+        if response.status_code != 503:
+            break
+        if attempt < BUSY_RETRIES:  # rate limited: a short pause, then again
+            await asyncio.sleep(LIMITER.interval * 2 * (attempt + 1))
+    else:
+        raise ExternalServiceError("MusicBrainz is busy (rate limited), try again later")
     if response.status_code in (400, 404):
         return None
-    if response.status_code == 503:
-        raise ExternalServiceError("MusicBrainz is busy (rate limited), try again later")
     if response.status_code != 200:
         raise ExternalServiceError(f"MusicBrainz error (HTTP {response.status_code})")
     try:

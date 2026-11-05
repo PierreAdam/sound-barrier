@@ -20,7 +20,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import PasswordCipher
-from app.core.text import normalize, title_key
+from app.core.text import normalize
 from app.external import ExternalServiceError, deezer, musicbrainz
 from app.external.lastfm import LastFm
 from app.external.musicbrainz import ReleaseGroup
@@ -35,9 +35,6 @@ logger = logging.getLogger(__name__)
 REFRESH_AFTER = timedelta(days=30)
 FORGET_AFTER = timedelta(days=90)  # rows not viewed for this long are removed
 TOP_TRACKS = 10
-# Album order for a song: the original studio album first, then EPs and singles, then
-# the rest (live, compilations...), oldest first in each.
-_ALBUM_ORDER = ("album", "ep", "single")
 
 
 @dataclass
@@ -62,12 +59,6 @@ class Profile:
     top_tracks: list[TopTrack] = field(default_factory=list[TopTrack])
     picture: PictureCredit | None = None
     error: str | None = None  # last fetching problem (for admins)
-
-
-@dataclass
-class TrackAlbums:
-    title: str
-    albums: list[ReleaseGroup]  # the original album first; empty: unknown
 
 
 def picture_path(pictures_dir: Path, row_id: uuid.UUID) -> Path:
@@ -106,7 +97,8 @@ async def _refresh_lastfm(
     client = LastFm(http, key)
     try:
         found = await client.artist(row.name, mbid)
-        tracks = await client.top_tracks(row.name, mbid, TOP_TRACKS)
+        # More than shown: the same song may come twice (remasters).
+        tracks = await client.top_tracks(row.name, mbid, TOP_TRACKS * 2)
     except ExternalServiceError as error:
         row.info_error = str(error)
         row.info_fetched_at = now
@@ -121,10 +113,13 @@ async def _refresh_lastfm(
     row.listeners = found.listeners if found else None
     row.tags = found.tags[:6] if found else []
     row.similar = [{"name": s.name, "mbid": s.mbid} for s in found.similar] if found else []
-    row.top_tracks = [
-        {"title": t.title, "mbid": t.mbid, "listeners": t.listeners, "playcount": t.playcount}
-        for t in tracks
-    ]
+    row.top_tracks = artist_info.unique_top(
+        [
+            {"title": t.title, "mbid": t.mbid, "listeners": t.listeners, "playcount": t.playcount}
+            for t in tracks
+        ],
+        TOP_TRACKS,
+    )
     row.info_error = None
     row.info_fetched_at = now
 
@@ -306,46 +301,9 @@ async def get_discography(
     )
 
 
-def _album_order(group: ReleaseGroup) -> tuple[int, int, str]:
-    primary = (group.primary_type or "").casefold()
-    kind = _ALBUM_ORDER.index(primary) if primary in _ALBUM_ORDER else len(_ALBUM_ORDER)
-    return (len(group.secondary_types) > 0, kind, group.first_release_date or "9999")
-
-
-async def _find_track_albums(row: ExternalArtist, http: httpx.AsyncClient, now: datetime) -> None:
-    """One MusicBrainz search per top song: its recordings with the same title, kept
-    when on a release group of the discography."""
-    if row.discography_mbid is None:
-        return
-    known = {g.mbid: g for g in _groups(row)}
-    found: dict[str, list[str]] = {}
-    for track in row.top_tracks:
-        wanted = title_key(str(track["title"]))
-        if wanted in found:
-            continue
-        try:
-            recordings = await musicbrainz.search_recordings(
-                http, row.discography_mbid, str(track["title"])
-            )
-        except ExternalServiceError as error:  # tried again next time
-            logger.warning("MusicBrainz, songs of %s: %s", row.name, error)
-            row.track_albums = found
-            return
-        groups = {
-            group
-            for recording in recordings
-            if title_key(recording.title) == wanted
-            for group in recording.release_groups
-            if group in known
-        }
-        found[wanted] = [g.mbid for g in sorted((known[g] for g in groups), key=_album_order)]
-    row.track_albums = found
-    row.track_albums_fetched_at = now
-
-
 async def track_albums(
     session: AsyncSession, row_id: uuid.UUID, *, http: httpx.AsyncClient
-) -> list[TrackAlbums] | None:
+) -> list[discography.TrackAlbums] | None:
     """The albums of each top song (in the top songs' order), found first if needed. None
     for an unknown row. The caller commits."""
     row, enabled = await _musicbrainz_row(session, row_id)
@@ -353,20 +311,18 @@ async def track_albums(
         return None
     titles = [str(t["title"]) for t in row.top_tracks]
     if not enabled:
-        return [TrackAlbums(title, []) for title in titles]
+        return [discography.TrackAlbums(title, []) for title in titles]
     now = datetime.now(UTC)
     await _ensure_discography(row, http, now)
-    if row.track_albums_fetched_at is None:
-        await _find_track_albums(row, http, now)
-    await session.flush()
-    known = {g.mbid: g for g in _groups(row)}
-    return [
-        TrackAlbums(
-            title,
-            [known[g] for g in row.track_albums.get(title_key(title), []) if g in known],
+    if discography.track_albums_reset(row.track_albums_fetched_at, now):
+        row.track_albums = {}
+        row.track_albums_fetched_at = now
+    if row.discography_mbid:
+        row.track_albums = await discography.find_track_albums(
+            http, row.discography_mbid, _groups(row), titles, row.track_albums, row.name
         )
-        for title in titles
-    ]
+    await session.flush()
+    return discography.track_albums_of(titles, row.track_albums, _groups(row))
 
 
 async def wanted(session: AsyncSession, row_id: uuid.UUID, group: str) -> WantedAlbum | None:

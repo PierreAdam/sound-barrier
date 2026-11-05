@@ -2,17 +2,19 @@
 
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 
 from app.api.deps import AdminCaller, ApiModel, CurrentCaller, DbSession, cipher
 from app.core.config import Settings
-from app.external import ExternalServiceError, books, fanart
+from app.external import ExternalServiceError, books, fanart, musicbrainz
 from app.external.lastfm import InvalidApiKeyError, LastFm
 from app.external.pictures import PROVIDERS
-from app.services import artist_info, media, server_settings
+from app.services import artist_info, media, server_settings, top_songs
+from app.services.browsing import SongEntry
+from app.services.discography import TrackAlbums
 from app.subsonic import mappers
 
 router = APIRouter(tags=["external"])
@@ -168,16 +170,31 @@ class PictureOut(ApiModel):
     cover_art: str  # for getCoverArt, changes with the picture
 
 
+class TopSongOut(ApiModel):
+    song: dict[str, Any]  # Subsonic JSON format ("Child")
+    listeners: int  # on Last.fm
+
+
+class TopTrackOut(ApiModel):
+    title: str
+    listeners: int  # on Last.fm
+    song: dict[str, Any] | None  # the library's song (Subsonic "Child"), None: not owned
+
+
 class ArtistInfoOut(ApiModel):
     lastfm_configured: bool
     lastfm_url: str | None
     summary: str | None
     biography: str | None
     similar: list[SimilarArtistOut]
-    # Songs of the library, in the Subsonic JSON format ("Child"), most popular first.
-    top_songs: list[dict[str, Any]]
+    top_songs: list[TopSongOut]  # songs of the library, most popular first
+    top_tracks: list[TopTrackOut]  # Last.fm's top 10, owned or not ("Show all")
     picture: PictureOut | None
     error: str | None  # admins only: why information is missing
+
+
+def _song_json(entry: SongEntry) -> dict[str, Any]:
+    return mappers.song(entry).model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
 async def _info(
@@ -209,8 +226,16 @@ async def _info(
             SimilarArtistOut(name=s.name, id=s.artist_id, mbid=s.mbid) for s in details.similar
         ],
         top_songs=[
-            mappers.song(entry).model_dump(mode="json", by_alias=True, exclude_none=True)
-            for entry in details.top_songs
+            TopSongOut(song=_song_json(entry), listeners=listeners)
+            for entry, listeners in zip(details.top_songs, details.top_songs_listeners, strict=True)
+        ],
+        top_tracks=[
+            TopTrackOut(
+                title=track.title,
+                listeners=track.listeners,
+                song=_song_json(track.song) if track.song else None,
+            )
+            for track in details.top_tracks
         ],
         picture=PictureOut(
             source=picture.source,
@@ -237,3 +262,71 @@ async def refresh_artist_info(
 ) -> ArtistInfoOut:
     """Fetches the information again now (admins)."""
     return await _info(request, caller, session, artist_id, refresh=True)
+
+
+# --- top songs not in the library ("Show all"): previews, albums ----------------------
+
+
+class PreviewOut(ApiModel):
+    url: str | None  # Deezer's 30-second preview (expires after a few hours); None: none
+
+
+class TrackAlbumOut(ApiModel):
+    mbid: str
+    title: str
+    category: str  # e.g. "album", "album+live"
+    first_release_date: str | None
+
+
+class TrackAlbumsOut(ApiModel):
+    title: str
+    albums: list[TrackAlbumOut]  # the original album first; empty: unknown
+
+
+def track_albums_out(found: list[TrackAlbums]) -> list[TrackAlbumsOut]:
+    return [
+        TrackAlbumsOut(
+            title=track.title,
+            albums=[
+                TrackAlbumOut(
+                    mbid=g.mbid,
+                    title=g.title,
+                    category=musicbrainz.category(g.primary_type, g.secondary_types),
+                    first_release_date=g.first_release_date,
+                )
+                for g in track.albums
+            ],
+        )
+        for track in found
+    ]
+
+
+@router.get("/artists/{artist_id}/preview")
+async def get_top_song_preview(
+    artist_id: uuid.UUID, title: str, request: Request, _: CurrentCaller, session: DbSession
+) -> PreviewOut:
+    """A fresh preview link for one of the artist's top songs (looked up now, not kept)."""
+    try:
+        url = await top_songs.preview(session, artist_id, title, http=_http(request))
+    except ExternalServiceError as error:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(error)) from None
+    return PreviewOut(url=url)
+
+
+@router.get("/artists/{artist_id}/track-albums")
+async def get_top_song_albums(
+    artist_id: uuid.UUID,
+    request: Request,
+    caller: CurrentCaller,
+    session: DbSession,
+    title: Annotated[list[str] | None, Query()] = None,
+) -> list[TrackAlbumsOut]:
+    """The albums each of these top songs is on (MusicBrainz, slow the first time: one
+    search per song)."""
+    found = await top_songs.track_albums(
+        session, caller.user, artist_id, title or [], http=_http(request)
+    )
+    if found is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown artist")
+    await session.commit()
+    return track_albums_out(found)

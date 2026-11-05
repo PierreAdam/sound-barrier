@@ -1,27 +1,25 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
 
 import { api, type Discography, type ExternalArtist, type TrackAlbum } from "../api/native";
 import { useSession } from "../auth/AuthContext";
-import { ExternalIcon, PauseIcon, PlayIcon } from "../components/Icons";
-import { formatCount, formatTime } from "../format";
+import { ExternalIcon } from "../components/Icons";
+import { formatCount } from "../format";
 import { AboutPanel, LastFmLink } from "./artist/AboutPanel";
 import {
   CategoryFilter,
   DiscographySections,
   musicbrainzUrl,
   type ReleaseSource,
+  type SongFilter,
+  SongFilterBar,
 } from "./artist/MissingAlbums";
-import { type PreviewState, usePreviews } from "./artist/usePreviews";
+import { TopSongs } from "./artist/TopSongs";
+import { usePreviews } from "./artist/usePreviews";
 import { settingsUrl } from "./settings/tabs";
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** The Albums panel showing only the albums a song is on. */
-interface SongFilter {
-  title: string;
-  albums: ReadonlySet<string>; // release group ids
-}
 
 /**
  * An artist outside the library, followed from "Similar artists": Last.fm profile, top
@@ -81,7 +79,10 @@ function Profile({ artist, id, admin }: { artist: ExternalArtist; id: string; ad
   const [discography, setDiscography] = useState<Discography | null>(null);
   const [discographyError, setDiscographyError] = useState<string | null>(null);
   const [trackAlbums, setTrackAlbums] = useState<Map<string, TrackAlbum[]> | null>(null);
-  const previews = usePreviews(id);
+  const previews = usePreviews(
+    id,
+    useCallback((title: string) => api.getPreview(id, title), [id]),
+  );
   const [songFilter, setSongFilter] = useState<SongFilter | null>(null);
   const albumsPanel = useRef<HTMLElement>(null);
 
@@ -189,8 +190,8 @@ function Profile({ artist, id, admin }: { artist: ExternalArtist; id: string; ad
       <section className="panel">
         <h2 className="panel__title">Top songs</h2>
         {artist.topTracks.length ? (
-          <TopTracks
-            tracks={artist.topTracks}
+          <TopSongs
+            rows={artist.topTracks.map((track) => ({ ...track, song: null }))}
             albums={trackAlbums}
             previews={previews}
             onShowAlbums={showAlbumsOf}
@@ -217,148 +218,6 @@ function Profile({ artist, id, admin }: { artist: ExternalArtist; id: string; ad
         />
       </section>
     </div>
-  );
-}
-
-function TopTracks({
-  tracks,
-  albums,
-  previews,
-  onShowAlbums,
-}: {
-  tracks: ExternalArtist["topTracks"];
-  albums: Map<string, TrackAlbum[]> | null; // null: still loading
-  previews: ReturnType<typeof usePreviews>;
-  onShowAlbums(title: string, albums: TrackAlbum[]): void;
-}) {
-  const most = Math.max(...tracks.map((t) => t.listeners), 1);
-  return (
-    <table className="tracks top-tracks">
-      <tbody>
-        {tracks.map((track, index) => {
-          const current = previews.state?.title === track.title ? previews.state : null;
-          return (
-            <tr key={track.title} className={`tracks__row${current ? " tracks__row--current" : ""}`}>
-              <td className="top-tracks__preview">
-                <Preview
-                  title={track.title}
-                  state={current}
-                  unavailable={previews.unavailable.has(track.title)}
-                  onToggle={() => void previews.toggle(track.title)}
-                  onSeek={previews.seek}
-                />
-              </td>
-              <td className="tracks__number">{index + 1}</td>
-              <td className="top-tracks__title">
-                {track.title}
-                <span className="top-tracks__album-below">
-                  <TrackAlbums albums={albums?.get(track.title)} loading={!albums} onShow={(found) => onShowAlbums(track.title, found)} />
-                </span>
-              </td>
-              <td className="top-tracks__album">
-                <TrackAlbums albums={albums?.get(track.title)} loading={!albums} onShow={(found) => onShowAlbums(track.title, found)} />
-              </td>
-              <td className="top-tracks__popularity" title={`${track.listeners.toLocaleString()} listeners`}>
-                <span className="popularity">
-                  <span className="popularity__bar" aria-hidden>
-                    <span className="popularity__fill" style={{ width: `${(track.listeners / most) * 100}%` }} />
-                  </span>
-                  <span className="popularity__count">{formatCount(track.listeners)}</span>
-                </span>
-              </td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
-  );
-}
-
-/** Play / pause with the preview's progress (click on the bar to move in it). */
-function Preview({
-  title,
-  state,
-  unavailable,
-  onToggle,
-  onSeek,
-}: {
-  title: string;
-  state: PreviewState | null;
-  unavailable: boolean;
-  onToggle(): void;
-  onSeek(fraction: number): void;
-}) {
-  if (unavailable) {
-    return (
-      <span className="preview preview--none" title="No preview on Deezer">
-        —
-      </span>
-    );
-  }
-  const playing = state?.status === "playing";
-  const progress = state && state.duration ? state.position / state.duration : 0;
-  return (
-    <span className="preview">
-      <button
-        className="icon-button preview__button"
-        type="button"
-        aria-label={`${playing ? "Pause" : "Play"} the preview of ${title}`}
-        title={playing ? "Pause" : "Play a 30-second preview"}
-        disabled={state?.status === "loading"}
-        onClick={onToggle}
-      >
-        {playing ? <PauseIcon /> : <PlayIcon />}
-      </button>
-      {state && (
-        <>
-          <span
-            className="preview__bar"
-            role="slider"
-            aria-label="Preview position"
-            aria-valuemin={0}
-            aria-valuemax={Math.round(state.duration)}
-            aria-valuenow={Math.round(state.position)}
-            tabIndex={-1}
-            onClick={(event) => {
-              const box = event.currentTarget.getBoundingClientRect();
-              onSeek((event.clientX - box.left) / box.width);
-            }}
-          >
-            <span className="preview__fill" style={{ width: `${progress * 100}%` }} />
-          </span>
-          <span className="preview__time">{state.status === "loading" ? "…" : formatTime(state.position)}</span>
-        </>
-      )}
-    </span>
-  );
-}
-
-/** The original album and "+N" others: a click shows them all in Albums. */
-function TrackAlbums({
-  albums,
-  loading,
-  onShow,
-}: {
-  albums: TrackAlbum[] | undefined;
-  loading: boolean;
-  onShow(albums: TrackAlbum[]): void;
-}) {
-  if (loading) return <span className="text-muted">Loading…</span>;
-  const first = albums?.[0];
-  if (!albums || !first) return <span className="text-muted">—</span>;
-  const others = albums.slice(1);
-  const label = (album: TrackAlbum) =>
-    `${album.title}${album.firstReleaseDate ? ` (${album.firstReleaseDate.slice(0, 4)})` : ""}`;
-  return (
-    <button
-      className="link-button top-tracks__albums"
-      type="button"
-      title={`Show in Albums:\n${albums.map(label).join("\n")}`}
-      onClick={() => onShow(albums)}
-    >
-      {label(first)}
-      {others.length > 0 && <span className="top-tracks__more">+{others.length}</span>}
-    </button>
   );
 }
 
@@ -406,14 +265,7 @@ function ExternalDiscography({
   return (
     <section className="discography">
       {filter ? (
-        <div className="discography__song-filter">
-          <span>
-            Albums with <strong>“{filter.title}”</strong> <span className="text-muted">({filter.albums.size})</span>
-          </span>
-          <button className="button button--ghost" type="button" onClick={onClearFilter}>
-            Clear filter
-          </button>
-        </div>
+        <SongFilterBar filter={filter} onClear={onClearFilter} />
       ) : (
         <CategoryFilter
           categories={discography.categories.map((c) => ({

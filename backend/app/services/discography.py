@@ -24,7 +24,7 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import PasswordCipher
-from app.core.text import normalize, title_key
+from app.core.text import normalize, song_title, title_key
 from app.external import ExternalServiceError, musicbrainz
 from app.external import covers as sources
 from app.external.musicbrainz import ArtistCandidate, ReleaseGroup
@@ -37,6 +37,10 @@ logger = logging.getLogger(__name__)
 REFRESH_AFTER = timedelta(days=1)  # new releases (Library Management) are checked daily
 RETRY_AFTER = timedelta(days=1)  # after a failure
 RELEASE_LOOKUPS = 10  # release ids resolved per request at most (one second each)
+TRACK_ALBUMS_REFRESH = timedelta(days=30)  # the albums of songs (see find_track_albums)
+# Album order for a song: the original studio album first, then EPs and singles, then
+# the rest (live, compilations...), oldest first in each.
+_ALBUM_ORDER = ("album", "ep", "single")
 COVER_RETRY_AFTER = timedelta(days=30)  # when no source had a cover
 _COVER_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 _NO_COVER = ".none"
@@ -327,6 +331,70 @@ async def link(
     row.discography_fetched_at = None  # fetched again for the new id
     await session.flush()
     return True
+
+
+# --- the albums of songs (top songs) ----------------------------------------------------
+
+
+@dataclass
+class TrackAlbums:
+    title: str
+    albums: list[ReleaseGroup]  # the original album first; empty: unknown
+
+
+def album_order(group: ReleaseGroup) -> tuple[bool, int, str]:
+    primary = (group.primary_type or "").casefold()
+    kind = _ALBUM_ORDER.index(primary) if primary in _ALBUM_ORDER else len(_ALBUM_ORDER)
+    return (len(group.secondary_types) > 0, kind, group.first_release_date or "9999")
+
+
+def track_albums_reset(fetched_at: datetime | None, now: datetime) -> bool:
+    """Whether the songs' albums found so far must be forgotten (looked up again)."""
+    return fetched_at is None or now - fetched_at > TRACK_ALBUMS_REFRESH
+
+
+async def find_track_albums(
+    http: httpx.AsyncClient,
+    artist_mbid: str,
+    groups: list[ReleaseGroup],
+    titles: Sequence[str],
+    found: dict[str, list[str]],
+    artist_name: str,
+) -> dict[str, list[str]]:
+    """`found` (title_key -> release group ids, the original album first) completed with
+    the titles not looked up yet: one MusicBrainz search per song (one per second), its
+    recordings with the same title, kept when on a release group of the discography.
+    Stops at the first failure (the rest is looked up next time)."""
+    known = {g.mbid: g for g in groups}
+    result = dict(found)  # a new dict: JSONB changes are not tracked in place
+    for title in titles:
+        wanted = title_key(title)
+        if wanted in result:
+            continue
+        try:
+            recordings = await musicbrainz.search_recordings(http, artist_mbid, song_title(title))
+        except ExternalServiceError as error:
+            logger.warning("MusicBrainz, songs of %s: %s", artist_name, error)
+            break
+        on = {
+            group
+            for recording in recordings
+            if title_key(recording.title) == wanted
+            for group in recording.release_groups
+            if group in known
+        }
+        result[wanted] = [g.mbid for g in sorted((known[g] for g in on), key=album_order)]
+    return result
+
+
+def track_albums_of(
+    titles: Sequence[str], found: dict[str, list[str]], groups: list[ReleaseGroup]
+) -> list[TrackAlbums]:
+    known = {g.mbid: g for g in groups}
+    return [
+        TrackAlbums(title, [known[g] for g in found.get(title_key(title), []) if g in known])
+        for title in titles
+    ]
 
 
 # --- covers ---------------------------------------------------------------------------

@@ -282,11 +282,13 @@ a {
   cursor: pointer;
   transition: background @transition, border-color @transition;
 
-  &:hover:not(:disabled) {
+  &:hover:not(:disabled, [aria-disabled="true"]) {
     background: @color-surface-hover;
   }
 
-  &:disabled {
+  // aria-disabled: greyed out but still showing its tooltip (why it does nothing).
+  &:disabled,
+  &[aria-disabled="true"] {
     opacity: 0.5;
     cursor: default;
   }
@@ -1499,6 +1501,17 @@ a {
 }
 
 .top-tracks {
+  &__row--missing &__title {
+    color: @color-text-muted;
+  }
+
+  &__missing {
+    margin-left: @space-2;
+    color: @color-text-muted;
+    font-size: @font-size-xs;
+    font-style: italic;
+  }
+
   &__preview {
     width: 150px;
     white-space: nowrap;

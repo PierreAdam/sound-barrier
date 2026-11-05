@@ -13,10 +13,10 @@ from sqlalchemy import delete, select, update
 
 from app.core.db import Database
 from app.external import musicbrainz
-from app.models import Artist, ExternalArtist, ServerSetting
+from app.models import Artist, ArtistInfo, ExternalArtist, ServerSetting
 from app.scanner.scanner import run_scan
 from app.services import server_settings
-from tests.audio import COVER_JPG, album_tracks
+from tests.audio import COVER_JPG, album_tracks, make_track
 from tests.integration.conftest import SubsonicUser, signed_in
 
 pytestmark = pytest.mark.integration
@@ -61,7 +61,12 @@ class FakeServices:
                 return httpx.Response(200, json={"error": 6, "message": "not found"})
             if params["method"] == "artist.getInfo":
                 return httpx.Response(200, json=_lastfm_info())
-            tracks = [("Sour Times", 900), ("Glory Box", 1000), ("Unreleased Song", 10)]
+            tracks = [
+                ("Sour Times", 900),
+                ("Glory Box", 1000),
+                ("Glory Box - 2025 Remastered", 500),  # the same song: shown once
+                ("Unreleased Song", 10),
+            ]
             tracks.sort(key=lambda t: -t[1])
             return httpx.Response(
                 200,
@@ -105,6 +110,9 @@ class FakeServices:
             return httpx.Response(
                 200, json={"release-groups": groups, "release-group-count": len(groups)}
             )
+        if path == "artist" and "Portishead" in params["query"]:
+            found = [{"id": PORTISHEAD, "name": "Portishead", "score": 100}]
+            return httpx.Response(200, json={"artists": found})
         if path == "recording":
             assert f"arid:{PORTISHEAD}" in params["query"]
             if '"Glory Box"' in params["query"]:
@@ -156,6 +164,7 @@ async def services(
             delete(ServerSetting).where(ServerSetting.key == server_settings.EXTERNAL_SERVICES_KEY)
         )
         await session.execute(delete(ExternalArtist))
+        await session.execute(delete(ArtistInfo))
         await session.commit()
 
 
@@ -315,3 +324,55 @@ async def test_old_rows_are_forgotten(
         assert (await web.get(f"/api/external-artists/{artist['id']}/picture")).status_code == 404
     async with db.session() as session:
         assert await session.scalar(select(ExternalArtist.id)) is None
+
+
+async def test_library_artist_show_all(
+    app: FastAPI,
+    admin: SubsonicUser,
+    user: SubsonicUser,
+    services: FakeServices,
+    db: Database,
+    library: Path,
+) -> None:
+    """An artist of the library: its top songs it does not have get previews and albums."""
+    make_track(
+        library / "Portishead" / "Dummy" / "01 - Glory Box",
+        title="Glory Box",
+        artist="Portishead",
+        albumartist="Portishead",
+        album="Dummy",
+    )
+    await run_scan(db)
+    async with db.session() as session:
+        artist_id = str(await session.scalar(select(Artist.id).where(Artist.name == "Portishead")))
+    await _with_lastfm(app, admin)
+    async with signed_in(app, user) as web:
+        info = (await web.get(f"/api/artists/{artist_id}/info")).json()
+        assert [(s["song"]["title"], s["listeners"]) for s in info["topSongs"]] == [
+            ("Glory Box", 1000)
+        ]
+        assert [(t["title"], t["listeners"], bool(t["song"])) for t in info["topTracks"]] == [
+            ("Glory Box", 1000, True),
+            ("Sour Times", 900, False),
+            ("Unreleased Song", 10, False),
+        ]
+
+        base = f"/api/artists/{artist_id}"
+        found = await web.get(f"{base}/preview", params={"title": "Glory Box"})
+        assert found.json() == {"url": PREVIEW}
+        other = await web.get(f"{base}/preview", params={"title": "Anything"})
+        assert other.json() == {"url": None}
+
+        # Only the songs asked (those not owned), and only top songs.
+        titles = ["Sour Times", "Unreleased Song", "Anything"]
+        albums = (await web.get(f"{base}/track-albums", params={"title": titles})).json()
+        assert [(t["title"], [a["title"] for a in t["albums"]]) for t in albums] == [
+            ("Sour Times", ["Dummy", "Sour Times"]),
+            ("Unreleased Song", []),
+        ]
+        searches = services.count("musicbrainz.org", "/ws/2/recording")
+        assert searches == 2
+        # Cached; a new title is looked up alone.
+        titles = ["Sour Times", "Glory Box"]
+        await web.get(f"{base}/track-albums", params={"title": titles})
+        assert services.count("musicbrainz.org", "/ws/2/recording") == searches + 1
