@@ -56,7 +56,8 @@ export function TopSongs({
           return (
             <tr
               key={`${row.title}-${index}`}
-              className={`tracks__row${current ? " tracks__row--current" : ""}${song ? "" : " top-tracks__row--missing"}`}
+              className={`tracks__row${current ? " tracks__row--current" : ""}${!song && markMissing ? " top-tracks__row--discover" : ""}`}
+              title={!song && markMissing ? "Not in your library" : undefined}
               onDoubleClick={song ? () => engine.playQueue(tracks, queueIndex) : undefined}
             >
               <td className="top-tracks__preview">
@@ -94,7 +95,7 @@ export function TopSongs({
               <td className="tracks__number">{index + 1}</td>
               <td className="top-tracks__title">
                 {song?.title ?? row.title}
-                {!song && markMissing && <span className="top-tracks__missing">Not in your library</span>}
+                {!song && markMissing && <span className="top-tracks__missing"> (not in your library)</span>}
                 <span className="top-tracks__album-below">{album}</span>
               </td>
               <td className="top-tracks__album">{album}</td>

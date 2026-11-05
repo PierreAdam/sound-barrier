@@ -1501,15 +1501,28 @@ a {
 }
 
 .top-tracks {
-  &__row--missing &__title {
-    color: @color-text-muted;
+  // "Show all" on a library artist: the songs to discover (not in the library) stand
+  // out with an accent bar on the left and a light tint (above the odd-row shading).
+  &__row--discover {
+    background: color-mix(in srgb, @color-accent 7%, transparent) !important;
+
+    &:hover {
+      background: color-mix(in srgb, @color-accent 14%, transparent) !important;
+    }
+
+    td:first-child {
+      box-shadow: inset 3px 0 0 @color-accent;
+    }
   }
 
+  // Said to screen readers only (the stripe shows it).
   &__missing {
-    margin-left: @space-2;
-    color: @color-text-muted;
-    font-size: @font-size-xs;
-    font-style: italic;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   &__preview {
