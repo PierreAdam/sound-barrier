@@ -440,15 +440,46 @@ export interface ExternalSettingsUpdate {
   dashcast?: boolean;
 }
 
+/** A similar artist (Last.fm): `id` when in the library, else its own page by name / mbid. */
+export interface SimilarArtist {
+  name: string;
+  id: string | null;
+  mbid: string | null; // MusicBrainz id
+}
+
 export interface ArtistInfo {
   lastfmConfigured: boolean;
   lastfmUrl: string | null;
   summary: string | null;
   biography: string | null;
-  similar: { name: string; id: string | null }[]; // id: in the library
+  similar: SimilarArtist[];
   topSongs: Child[]; // songs of the library, most popular first
   picture: { source: string; pageUrl: string | null; coverArt: string } | null;
   error: string | null; // admins only
+}
+
+/** An artist outside the library (followed from "Similar artists"). */
+export interface ExternalArtist {
+  libraryArtistId: string | null; // in the library after all: go to its page
+  lastfmConfigured: boolean;
+  id: string | null; // for the requests below (null without Last.fm)
+  name: string;
+  lastfmUrl: string | null;
+  summary: string | null;
+  biography: string | null;
+  listeners: number | null;
+  tags: string[];
+  similar: SimilarArtist[];
+  topTracks: { title: string; listeners: number; playcount: number }[]; // most popular first
+  picture: { source: string; pageUrl: string | null; url: string } | null;
+  error: string | null; // admins only
+}
+
+export interface TrackAlbum {
+  mbid: string;
+  title: string;
+  category: string;
+  firstReleaseDate: string | null;
 }
 
 // --- discography (MusicBrainz) ------------------------------------------------
@@ -821,6 +852,22 @@ export const api = {
   /** An id or a musicbrainz.org URL; null goes back to the tags / the search. */
   linkMusicBrainz: (artistId: string, mbid: string | null) =>
     request<Discography>("PUT", `/artists/${artistId}/musicbrainz`, { mbid }),
+
+  getExternalArtist: (name: string, mbid: string | null) =>
+    request<ExternalArtist>(
+      "GET",
+      `/external-artists?name=${encodeURIComponent(name)}${mbid ? `&mbid=${encodeURIComponent(mbid)}` : ""}`,
+    ),
+  getExternalDiscography: (id: string) => request<Discography>("GET", `/external-artists/${id}/discography`),
+  /** The albums of each top song (slow the first time: MusicBrainz, one song per second). */
+  getExternalTrackAlbums: (id: string) =>
+    request<{ title: string; albums: TrackAlbum[] }[]>("GET", `/external-artists/${id}/track-albums`),
+  externalCoverUrl: (id: string, mbid: string) => `/api/external-artists/${id}/discography/covers/${mbid}`,
+  getExternalReleaseGroupLinks: (id: string, mbid: string) =>
+    request<PluginLinks[]>("GET", `/external-artists/${id}/discography/${mbid}/links`),
+  /** A fresh 30-second preview link (Deezer), null when there is none. */
+  getPreview: (id: string, title: string) =>
+    request<{ url: string | null }>("GET", `/external-artists/${id}/preview?title=${encodeURIComponent(title)}`),
 
   getPlugins: () => request<PluginInfo[]>("GET", "/plugins"),
   savePlugin: (pluginId: string, enabled: boolean, settings: PluginSettings, refresh = false) =>

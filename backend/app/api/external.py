@@ -159,6 +159,7 @@ async def set_external_settings(
 class SimilarArtistOut(ApiModel):
     name: str
     id: uuid.UUID | None  # in the library
+    mbid: str | None = None  # MusicBrainz artist id (to open its page outside the library)
 
 
 class PictureOut(ApiModel):
@@ -204,7 +205,9 @@ async def _info(
         lastfm_url=details.lastfm_url,
         summary=details.summary,
         biography=details.biography,
-        similar=[SimilarArtistOut(name=s.name, id=s.artist_id) for s in details.similar],
+        similar=[
+            SimilarArtistOut(name=s.name, id=s.artist_id, mbid=s.mbid) for s in details.similar
+        ],
         top_songs=[
             mappers.song(entry).model_dump(mode="json", by_alias=True, exclude_none=True)
             for entry in details.top_songs

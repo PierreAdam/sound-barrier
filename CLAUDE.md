@@ -34,6 +34,7 @@ npm run typecheck && npm test && npm run build
 - The web UI calls the Subsonic API (`/rest`) through `src/api/subsonic.ts`. Our own future
   endpoints live under `/api` with a separate client; never mix them.
 - Dev servers: `.claude/launch.json` (`backend` on 4040, `frontend` on 5173 with a proxy).
+  The local dev database has an admin account `admin` / `admin` (dev only) for checking pages.
 
 ## Conventions
 

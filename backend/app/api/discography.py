@@ -77,7 +77,7 @@ class LinkIn(ApiModel):
     mbid: str | None
 
 
-def _out(found: discography.Discography, is_admin: bool) -> DiscographyOut:
+def discography_out(found: discography.Discography, is_admin: bool) -> DiscographyOut:
     return DiscographyOut(
         enabled=found.enabled,
         artist_mbid=found.artist_mbid,
@@ -117,7 +117,7 @@ async def _discography(
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown artist")
     await session.commit()
-    return _out(found, caller.user.is_admin)
+    return discography_out(found, caller.user.is_admin)
 
 
 @router.get("/artists/{artist_id}/discography")

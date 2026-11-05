@@ -39,6 +39,7 @@ TOP_TRACKS_FETCHED = 50
 class SimilarArtist:
     name: str
     artist_id: uuid.UUID | None  # in the library
+    mbid: str | None = None  # MusicBrainz artist id (Last.fm's)
 
 
 @dataclass
@@ -173,7 +174,7 @@ async def _refresh_picture(
     row.picture_fetched_at = now
 
 
-async def _similar_in_library(
+async def similar_in_library(
     session: AsyncSession, similar: list[dict[str, str | None]]
 ) -> list[SimilarArtist]:
     names = [normalize(str(s["name"])) for s in similar]
@@ -193,6 +194,7 @@ async def _similar_in_library(
         SimilarArtist(
             str(s["name"]),
             by_mbid.get(str(s.get("mbid"))) or by_name.get(normalize(str(s["name"]))),
+            str(s["mbid"]) if s.get("mbid") else None,
         )
         for s in similar
     ]
@@ -262,7 +264,7 @@ async def get(
         details.lastfm_url = row.lastfm_url
         details.summary = row.summary
         details.biography = row.biography
-        details.similar = await _similar_in_library(session, row.similar)
+        details.similar = await similar_in_library(session, row.similar)
         songs = await browsing.artist_songs(session, user, artist_id)
         details.top_songs = _match_top_songs(row.top_tracks, songs, top_songs)
     if source and row.picture_source == source and row.picture_fetched_at is not None:

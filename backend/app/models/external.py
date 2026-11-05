@@ -8,7 +8,7 @@ from sqlalchemy import ForeignKey, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.models.base import Base
+from app.models.base import Base, uuid_pk
 
 
 class AlbumInfo(Base):
@@ -62,3 +62,51 @@ class ArtistInfo(Base):
     )
     discography_fetched_at: Mapped[datetime | None]  # also when the artist was not found
     discography_error: Mapped[str | None]
+
+
+class ExternalArtist(Base):
+    """An artist that is not in the library, shown when following a similar artist:
+    Last.fm profile, picture and MusicBrainz discography, cached like `ArtistInfo` (see
+    services/external_artist.py). Rows not viewed for a while are removed (maintenance);
+    the picture file is `external-artist-pictures/<id>` in the data folder. No audio is
+    ever stored: previews are looked up when played."""
+
+    __tablename__ = "external_artist"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    name_key: Mapped[str] = mapped_column(unique=True)  # core.text.normalize of the name asked
+    name: Mapped[str]  # as Last.fm writes it (else as asked)
+    viewed_at: Mapped[datetime]
+    # Last.fm
+    lastfm_mbid: Mapped[str | None]  # the artist's MusicBrainz id, as Last.fm knows it
+    lastfm_url: Mapped[str | None]
+    summary: Mapped[str | None]
+    biography: Mapped[str | None]
+    listeners: Mapped[int | None]
+    tags: Mapped[list[str]] = mapped_column(default=list, server_default=text("'{}'"))
+    similar: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)  # [{name, mbid}]
+    # [{title, mbid, listeners, playcount}], most popular first
+    top_tracks: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    info_fetched_at: Mapped[datetime | None]
+    info_error: Mapped[str | None]
+    # Picture (same as ArtistInfo)
+    picture_source: Mapped[str | None]
+    picture_page_url: Mapped[str | None]
+    picture_content_type: Mapped[str | None]
+    picture_fetched_at: Mapped[datetime | None]
+    picture_error: Mapped[str | None]
+    # MusicBrainz
+    discography_mbid: Mapped[str | None]
+    mbid_source: Mapped[str | None]  # "lastfm" or "search"
+    # [{mbid, title, primary_type, secondary_types, first_release_date}]
+    discography: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    discography_fetched_at: Mapped[datetime | None]
+    discography_error: Mapped[str | None]
+    # Top track title (core.text.title_key) -> its release groups in the discography,
+    # the original album first.
+    track_albums: Mapped[dict[str, list[str]]] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
+    track_albums_fetched_at: Mapped[datetime | None]

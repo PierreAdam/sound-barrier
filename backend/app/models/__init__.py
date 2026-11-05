@@ -1,5 +1,5 @@
 from app.models.base import Base
-from app.models.external import AlbumInfo, ArtistInfo
+from app.models.external import AlbumInfo, ArtistInfo, ExternalArtist
 from app.models.imports import ImportJob, ImportTask
 from app.models.library import (
     Album,
@@ -51,6 +51,7 @@ __all__ = [
     "Bookmark",
     "Directory",
     "DirectoryAnnotation",
+    "ExternalArtist",
     "Genre",
     "ImportJob",
     "ImportTask",

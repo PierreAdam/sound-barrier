@@ -4,7 +4,8 @@
 - beets entries whose file no longer exists;
 - import staging folders left behind (e.g. an interrupted conversion);
 - resized covers not regenerated for a long time (they are made again when needed);
-- downloaded artist pictures no artist uses any more.
+- downloaded artist pictures no artist uses any more;
+- artists outside the library not viewed for a while (and their pictures).
 """
 
 import asyncio
@@ -12,6 +13,7 @@ import logging
 import shutil
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import select
@@ -19,6 +21,7 @@ from sqlalchemy import select
 from app.core.db import Database
 from app.library_manager.imports import ImportManager
 from app.models import ArtistInfo
+from app.services import external_artist
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +37,7 @@ class CleanupReport:
     beets_missing: int = 0
     staging_folders: int = 0
     cached_covers: int = 0
-    artist_pictures: int = 0
+    artist_pictures: int = 0  # also those of artists outside the library
 
     def __str__(self) -> str:
         return ", ".join(f"{name.replace('_', ' ')}: {value}" for name, value in vars(self).items())
@@ -66,13 +69,17 @@ def _files(
             if cover.is_file() and _old(cover, OLD_CACHED_COVER):
                 cover.unlink(missing_ok=True)
                 cached += 1
-    pictures_removed = 0
+    return backups, folders, cached, _unused_pictures(pictures, used)
+
+
+def _unused_pictures(pictures: Path, used: set[str]) -> int:
+    removed = 0
     if pictures.is_dir():
         for picture in pictures.iterdir():
             if picture.is_file() and (picture.name not in used or picture.suffix == ".tmp"):
                 picture.unlink(missing_ok=True)
-                pictures_removed += 1
-    return backups, folders, cached, pictures_removed
+                removed += 1
+    return removed
 
 
 class Maintenance:
@@ -96,6 +103,11 @@ class Maintenance:
                         select(ArtistInfo.artist_id).where(ArtistInfo.picture_source.is_not(None))
                     )
                 }
+                external_used = await external_artist.forget_old(session, datetime.now(UTC))
+                await session.commit()
+            external_pictures = await asyncio.to_thread(
+                _unused_pictures, self._data_dir / "external-artist-pictures", external_used
+            )
             (
                 report.beets_backups,
                 report.staging_folders,
@@ -110,6 +122,7 @@ class Maintenance:
                 used,
                 self._imports.busy,
             )
+            report.artist_pictures += external_pictures
             if library_root is not None:
                 tagger = self._imports.tagger
                 report.beets_missing = await self._imports.call_tagger(

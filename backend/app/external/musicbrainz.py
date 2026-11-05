@@ -177,3 +177,42 @@ async def search_releases(http: httpx.AsyncClient, query: str, limit: int) -> di
 async def release(http: httpx.AsyncClient, mbid: str) -> dict[str, Any] | None:
     """A release with its tracks (media, recordings)."""
     return await _get(http, f"release/{mbid}", {"inc": "recordings+artist-credits"})
+
+
+@dataclass
+class Recording:
+    title: str
+    release_groups: list[str]  # ids of the release groups it appears on
+
+
+RECORDING_SEARCH_LIMIT = 50
+
+
+def _quoted(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+async def search_recordings(
+    http: httpx.AsyncClient, artist_mbid: str, title: str
+) -> list[Recording]:
+    """The artist's recordings with this title (studio, live, remixes... as MusicBrainz
+    finds them), with the release groups each one is on."""
+    data = await _get(
+        http,
+        "recording",
+        {
+            "query": f"recording:{_quoted(title)} AND arid:{artist_mbid}",
+            "limit": str(RECORDING_SEARCH_LIMIT),
+        },
+    )
+    recordings: list[dict[str, Any]] = (data or {}).get("recordings") or []
+    found: list[Recording] = []
+    for recording in recordings:
+        releases: list[dict[str, Any]] = recording.get("releases") or []
+        groups: list[str] = []
+        for release in releases:
+            group: dict[str, Any] = release.get("release-group") or {}
+            if isinstance(group.get("id"), str) and group["id"] not in groups:
+                groups.append(group["id"])
+        found.append(Recording(str(recording.get("title") or ""), groups))
+    return found

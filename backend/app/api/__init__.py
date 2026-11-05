@@ -10,6 +10,7 @@ from app.api import (
     covers,
     discography,
     external,
+    external_artists,
     library,
     lyrics,
     manage,
@@ -42,6 +43,7 @@ def build_router() -> APIRouter:
     router.include_router(server_player.router)
     router.include_router(spoken.router)
     router.include_router(external.router)
+    router.include_router(external_artists.router)
     router.include_router(covers.router)
     router.include_router(discography.router)
     router.include_router(plugins.router)

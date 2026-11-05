@@ -32,6 +32,7 @@ class TopTrack:
     title: str
     mbid: str | None  # MusicBrainz recording id
     playcount: int
+    listeners: int = 0
 
 
 @dataclass
@@ -42,6 +43,8 @@ class LastFmArtist:
     biography: str
     similar: list[SimilarArtist] = field(default_factory=list[SimilarArtist])
     tags: list[str] = field(default_factory=list[str])
+    mbid: str | None = None  # MusicBrainz artist id
+    listeners: int | None = None
 
 
 @dataclass
@@ -115,6 +118,8 @@ class LastFm:
             tags=[
                 t for t in (_text(tag, "name") for tag in _list(_dict(artist, "tags"), "tag")) if t
             ],
+            mbid=_text(artist, "mbid"),
+            listeners=_int(_text(_dict(artist, "stats"), "listeners")),
         )
 
     async def top_tracks(
@@ -123,7 +128,12 @@ class LastFm:
         data = await self._artist_call("artist.getTopTracks", name, mbid, limit=str(limit))
         tracks = _list(_dict(data, "toptracks"), "track")
         return [
-            TopTrack(_text(t, "name") or "", _text(t, "mbid"), int(_text(t, "playcount") or 0))
+            TopTrack(
+                _text(t, "name") or "",
+                _text(t, "mbid"),
+                _int(_text(t, "playcount")) or 0,
+                _int(_text(t, "listeners")) or 0,
+            )
             for t in tracks
             if _text(t, "name")
         ]
@@ -171,3 +181,10 @@ def _list(data: dict[str, Any], key: str) -> list[dict[str, Any]]:
 def _text(data: dict[str, Any], key: str) -> str | None:
     value = data.get(key)
     return str(value) if value not in (None, "") else None
+
+
+def _int(value: str | None) -> int | None:
+    try:
+        return int(value) if value is not None else None
+    except ValueError:
+        return None

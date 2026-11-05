@@ -91,7 +91,7 @@ def _wanted_mbid(row: ArtistInfo, artist: Artist) -> tuple[str | None, str | Non
     return None, None
 
 
-async def _search(http: httpx.AsyncClient, name: str) -> str | None:
+async def search_mbid(http: httpx.AsyncClient, name: str) -> str | None:
     """The artist's id if the search is unambiguous: one result with this exact name and
     the best score, and no other result as good."""
     candidates = await musicbrainz.search_artists(http, name)
@@ -106,7 +106,7 @@ async def _refresh(row: ArtistInfo, artist: Artist, http: httpx.AsyncClient, now
     error: str | None = None
     try:
         if mbid is None:
-            mbid = await _search(http, artist.name)
+            mbid = await search_mbid(http, artist.name)
         groups = await musicbrainz.release_groups(http, mbid) if mbid else []
     except ExternalServiceError as failure:
         row.discography_error = str(failure)
@@ -405,15 +405,37 @@ async def cover(
     )
     if entry is None:
         return None
+    artist = await session.get(Artist, artist_id)
+    return await release_group_cover(
+        session,
+        artist.name if artist else "",
+        group,
+        str(entry.get("title") or ""),
+        http=http,
+        cipher=cipher,
+        covers_dir=covers_dir,
+    )
+
+
+async def release_group_cover(
+    session: AsyncSession,
+    artist: str,
+    group: str,
+    title: str,
+    *,
+    http: httpx.AsyncClient,
+    cipher: PasswordCipher,
+    covers_dir: Path,
+) -> tuple[Path, str] | None:
+    """(file, content type) of a release group's cover, found and downloaded the first
+    time (also for artists outside the library, see external_artist)."""
     cached = await asyncio.to_thread(_cached_cover, covers_dir, group)
     if cached is None:
-        artist = await session.get(Artist, artist_id)
         settings = await server_settings.get_external_services(session)
         context = sources.CoverContext(
             release_group_id=group, keys=artist_info.api_keys(settings, cipher)
         )
-        title = str(entry.get("title") or "")
-        cached = await _fetch_cover(http, artist.name if artist else "", title, context, covers_dir)
+        cached = await _fetch_cover(http, artist, title, context, covers_dir)
     if cached is None or cached.path is None:
         return None
     return cached.path, cached.content_type

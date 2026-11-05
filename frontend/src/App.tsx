@@ -9,6 +9,7 @@ import { AlbumCoverPage } from "./pages/AlbumCoverPage";
 import { AlbumTagsPage } from "./pages/AlbumTagsPage";
 import { AlbumPage } from "./pages/AlbumPage";
 import { ArtistPage } from "./pages/ArtistPage";
+import { ExternalArtistPage } from "./pages/ExternalArtistPage";
 import { BrowsePage } from "./pages/BrowsePage";
 import { HomePage } from "./pages/HomePage";
 import { ManageLibraryPage } from "./pages/ManageLibraryPage";
@@ -29,6 +30,7 @@ export function App() {
             <Route path="/home" element={<HomePage />} />
             <Route path="/browse" element={<BrowsePage />} />
             <Route path="/artists/:id" element={<ArtistPage />} />
+            <Route path="/artists/external/:name" element={<ExternalArtistPage />} />
             <Route path="/albums/:id" element={<AlbumPage />} />
             <Route path="/albums/:id/cover" element={<AlbumCoverPage />} />
             <Route path="/albums/:id/tags" element={<AlbumTagsPage />} />

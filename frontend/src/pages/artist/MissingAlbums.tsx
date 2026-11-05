@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { openAlbumLink } from "../../api/albumLinks";
@@ -9,8 +9,22 @@ import { usePreferences } from "../../preferences/PreferencesContext";
 import { settingsUrl } from "../settings/tabs";
 
 const DEFAULT_CATEGORIES = ["album"];
-const musicbrainzUrl = (kind: "artist" | "release-group", mbid: string) => `https://musicbrainz.org/${kind}/${mbid}`;
+export const musicbrainzUrl = (kind: "artist" | "release-group", mbid: string) => `https://musicbrainz.org/${kind}/${mbid}`;
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Where the covers of a discography and the ways to find its albums come from. */
+export interface ReleaseSource {
+  coverUrl(mbid: string): string;
+  links(mbid: string): Promise<PluginLinks[]>;
+}
+
+/** The discography of an artist of the library. */
+export function libraryArtistSource(artistId: string): ReleaseSource {
+  return {
+    coverUrl: (mbid) => api.discographyCoverUrl(artistId, mbid),
+    links: (mbid) => api.getReleaseGroupLinks(artistId, mbid),
+  };
+}
 
 /**
  * The artist's discography on MusicBrainz, by category ("Album", "Album + Live"...), with
@@ -21,6 +35,7 @@ export function MissingAlbums({ artistId, name, admin }: { artistId: string; nam
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [linking, setLinking] = useState(false);
+  const source = useMemo(() => libraryArtistSource(artistId), [artistId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -120,7 +135,7 @@ export function MissingAlbums({ artistId, name, admin }: { artistId: string; nam
           title: `${c.missing} missing of ${c.total}`,
         }))}
       />
-      <DiscographySections artistId={artistId} discography={discography} admin={admin} />
+      <DiscographySections source={source} discography={discography} admin={admin} />
       <div className="discography__footer">
         <p className="credit">
           Discography from{" "}
@@ -211,17 +226,29 @@ export function CategoryFilter({ categories }: { categories: FilterCategory[] })
   );
 }
 
-function DiscographySections({
-  artistId,
+/**
+ * The release groups of the chosen categories. `external`: an artist outside the library
+ * (everything is missing: no counts of missing albums). `only`: just these release groups,
+ * whatever the chosen categories (e.g. the albums a song is on).
+ */
+export function DiscographySections({
+  source,
   discography,
   admin,
+  external = false,
+  only,
 }: {
-  artistId: string;
+  source: ReleaseSource;
   discography: Discography;
   admin: boolean;
+  external?: boolean;
+  only?: ReadonlySet<string>;
 }) {
   const chosen = useChosenCategories();
-  const shown = discography.categories.filter((c) => chosen.has(c.key));
+  const groups = only ? discography.releaseGroups.filter((g) => only.has(g.mbid)) : discography.releaseGroups;
+  const shown = discography.categories.filter((c) =>
+    only ? groups.some((g) => g.category === c.key) : chosen.has(c.key),
+  );
 
   if (!discography.releaseGroups.length) return <p className="text-muted">MusicBrainz lists no release for this artist.</p>;
   if (!shown.length) return <p className="text-muted">Choose one or more categories above.</p>;
@@ -229,23 +256,25 @@ function DiscographySections({
 
   return (
     <>
-      {missing === 0 && <p className="text-muted">Nothing missing in these categories: the library has them all.</p>}
-      {shown.map((category) => (
-        <div key={category.key} className="discography__section">
-          <h3 className="discography__title">
-            {category.label} <span className="text-muted">({category.missing} missing)</span>
-          </h3>
-          <ul className="album-grid">
-            {discography.releaseGroups
-              .filter((group) => group.category === category.key)
-              .map((group) => (
+      {missing === 0 && !external && <p className="text-muted">Nothing missing in these categories: the library has them all.</p>}
+      {shown.map((category) => {
+        const inCategory = groups.filter((group) => group.category === category.key);
+        return (
+          <div key={category.key} className="discography__section">
+            <h3 className="discography__title">
+              {category.label}{" "}
+              <span className="text-muted">({external ? inCategory.length : `${category.missing} missing`})</span>
+            </h3>
+            <ul className="album-grid">
+              {inCategory.map((group) => (
                 <li key={group.mbid}>
-                  <ReleaseGroupCard artistId={artistId} group={group} admin={admin} />
+                  <ReleaseGroupCard source={source} group={group} admin={admin} />
                 </li>
               ))}
-          </ul>
-        </div>
-      ))}
+            </ul>
+          </div>
+        );
+      })}
     </>
   );
 }
@@ -255,12 +284,12 @@ function DiscographySections({
  * them (admins) or MusicBrainz. `details` replaces the year line (e.g. artist and date).
  */
 export function ReleaseGroupCard({
-  artistId,
+  source,
   group,
   admin,
   details,
 }: {
-  artistId: string;
+  source: ReleaseSource;
   group: ReleaseGroup;
   admin: boolean;
   details?: ReactNode;
@@ -289,12 +318,12 @@ export function ReleaseGroupCard({
   }
   const content = (
     <>
-      <RemoteCover src={api.discographyCoverUrl(artistId, group.mbid)} />
+      <RemoteCover src={source.coverUrl(group.mbid)} />
       <span className="album-card__name">{group.title}</span>
       {info}
     </>
   );
-  if (admin) return <FindAlbum artistId={artistId} group={group}>{content}</FindAlbum>;
+  if (admin) return <FindAlbum source={source} group={group}>{content}</FindAlbum>;
   return (
     <div className="album-card release-card">
       <a
@@ -311,7 +340,7 @@ export function ReleaseGroupCard({
 }
 
 /** Admins: the card opens a menu of ways to find the album (the plugins' links). */
-function FindAlbum({ artistId, group, children }: { artistId: string; group: ReleaseGroup; children: ReactNode }) {
+function FindAlbum({ source, group, children }: { source: ReleaseSource; group: ReleaseGroup; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [found, setFound] = useState<PluginLinks[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -336,8 +365,8 @@ function FindAlbum({ artistId, group, children }: { artistId: string; group: Rel
   function toggle() {
     setOpen((v) => !v);
     if (found || open) return;
-    api
-      .getReleaseGroupLinks(artistId, group.mbid)
+    source
+      .links(group.mbid)
       .then(setFound)
       .catch((e: unknown) => setError(errorText(e)));
   }

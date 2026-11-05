@@ -30,3 +30,10 @@ export function formatSize(bytes: number | undefined): string {
   if (bytes < 1e12) return `${(bytes / 1e9).toFixed(1)} GB`;
   return `${(bytes / 1e12).toFixed(2)} TB`;
 }
+
+/** A count of people or plays, short: 950 -> "950", 52_300 -> "52K", 2_430_000 -> "2.4M". */
+export function formatCount(count: number): string {
+  if (count < 1000) return String(count);
+  if (count < 999_500) return `${count < 10_000 ? (count / 1e3).toFixed(1) : Math.round(count / 1e3)}K`;
+  return `${count < 10e6 ? (count / 1e6).toFixed(1) : Math.round(count / 1e6)}M`;
+}

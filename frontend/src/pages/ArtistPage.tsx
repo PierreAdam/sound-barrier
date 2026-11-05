@@ -10,6 +10,7 @@ import { SongTable } from "../components/SongTable";
 import { AddIcon, DiscIcon, PlayIcon, PlayNextIcon, RefreshIcon, TrashIcon } from "../components/Icons";
 import { plural } from "../format";
 import { songToTrack, usePlayer, type Track } from "../player/PlayerContext";
+import { AboutPanel, LastFmLink } from "./artist/AboutPanel";
 import { MissingAlbums } from "./artist/MissingAlbums";
 import { AlbumsDelete } from "./manage/DeleteTab";
 import { settingsUrl } from "./settings/tabs";
@@ -201,7 +202,6 @@ function ArtistDetails({
   refreshing: boolean;
   onRefresh(): void;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const refreshButton = admin && (
     <button className="button button--ghost" type="button" disabled={refreshing} onClick={onRefresh} title="Fetch again now">
       <RefreshIcon /> {refreshing ? "Refreshing…" : "Refresh"}
@@ -247,71 +247,18 @@ function ArtistDetails({
     );
   }
 
-  const hasMore = Boolean(info.biography && info.biography !== info.summary);
-  const text = expanded && info.biography ? info.biography : (info.summary ?? info.biography);
-  const lastfm = info.lastfmUrl ? (
-    <a className="link" href={info.lastfmUrl} target="_blank" rel="noreferrer">
-      Last.fm
-    </a>
-  ) : (
-    "Last.fm"
-  );
-
   return (
     <>
-      <section className="panel">
-        <div className="panel__header">
-          <h2 className="panel__title">About {name}</h2>
-          {refreshButton}
-        </div>
-        <div className="about-body">
-          <div className="about-body__text">
-            {text ? (
-              <div className="biography">
-                {text.split(/\n\s*\n/).map((paragraph, index) => (
-                  <p key={index}>{paragraph}</p>
-                ))}
-              </div>
-            ) : (
-              <p className="text-muted">Last.fm has no biography for this artist.</p>
-            )}
-            {hasMore && (
-              <button className="button button--ghost biography__more" type="button" onClick={() => setExpanded((v) => !v)}>
-                {expanded ? "Show less" : "Read more"}
-              </button>
-            )}
-            {info.similar.length > 0 && (
-              <div className="similar">
-                <h3 className="similar__title">Similar artists</h3>
-                <ul className="similar__list">
-                  {info.similar.map((similar) =>
-                    similar.id ? (
-                      <li key={similar.name}>
-                        <Link className="chip chip--link" to={`/artists/${similar.id}`} title="In your library">
-                          {similar.name}
-                        </Link>
-                      </li>
-                    ) : (
-                      <li key={similar.name}>
-                        <span className="chip">{similar.name}</span>
-                      </li>
-                    ),
-                  )}
-                </ul>
-              </div>
-            )}
-            <p className="credit">
-              Biography and similar artists from {lastfm} (user-contributed text,{" "}
-              <a className="link" href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">
-                CC BY-SA
-              </a>
-              ).
-            </p>
-          </div>
-          {picture}
-        </div>
-        {admin && info.error && <p className="text-error">Last fetch: {info.error}</p>}
-      </section>
+      <AboutPanel
+        name={name}
+        summary={info.summary}
+        biography={info.biography}
+        similar={info.similar}
+        lastfmUrl={info.lastfmUrl}
+        picture={picture}
+        actions={refreshButton}
+        footer={admin && info.error && <p className="text-error">Last fetch: {info.error}</p>}
+      />
 
       <section className="panel">
         <h2 className="panel__title">Top songs</h2>
@@ -320,7 +267,9 @@ function ArtistDetails({
         ) : (
           <p className="text-muted">None of the popular songs of {name} is in the library.</p>
         )}
-        <p className="credit">Popularity from {lastfm} (songs of your library only).</p>
+        <p className="credit">
+          Popularity from <LastFmLink url={info.lastfmUrl} /> (songs of your library only).
+        </p>
       </section>
     </>
   );

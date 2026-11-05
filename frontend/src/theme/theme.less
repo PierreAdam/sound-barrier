@@ -1189,6 +1189,24 @@ a {
   color: @color-text-muted;
   font-size: @font-size-sm;
 
+  // An artist outside the library: still a link (to its profile), but dashed and quieter.
+  &--external {
+    border-style: dashed;
+    border-color: color-mix(in srgb, @color-text-muted 60%, transparent);
+    transition: background @transition, color @transition;
+
+    &:hover {
+      background: color-mix(in srgb, @color-text-muted 14%, transparent);
+      color: @color-text;
+    }
+  }
+
+  &__mark {
+    margin-left: @space-1;
+    font-size: 0.7em;
+    opacity: 0.6;
+  }
+
   &--link {
     border-color: color-mix(in srgb, @color-accent 45%, transparent);
     color: @color-text;
@@ -1457,6 +1475,175 @@ a {
   &--owned:hover .album-card__cover {
     opacity: 0.8;
   }
+}
+
+// External artist page (an artist outside the library) --------------------------
+
+.external-artist {
+  &__meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: @space-1 @space-3;
+    margin-top: @space-1;
+  }
+
+  &__tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: @space-1 @space-2;
+    margin: @space-2 0 0;
+    padding: 0;
+    list-style: none;
+  }
+}
+
+.top-tracks {
+  &__preview {
+    width: 150px;
+    white-space: nowrap;
+  }
+
+  &__album {
+    color: @color-text-muted;
+  }
+
+  // On narrow screens, the album goes under the title (its column is hidden).
+  &__album-below {
+    display: none;
+    color: @color-text-muted;
+    font-size: @font-size-xs;
+  }
+
+  &__albums {
+    text-align: left;
+  }
+
+  &__more {
+    margin-left: @space-2;
+    padding: 0 @space-2;
+    border-radius: @radius-round;
+    background: @color-surface-raised;
+    color: @color-text-muted;
+    font-size: @font-size-xs;
+  }
+
+  &__popularity {
+    width: 200px;
+  }
+
+  @media (max-width: @breakpoint-narrow) {
+    &__album {
+      display: none;
+    }
+
+    &__album-below {
+      display: block;
+    }
+
+    &__preview {
+      width: auto;
+    }
+
+    &__popularity {
+      width: auto;
+    }
+
+    .popularity__bar,
+    .preview__bar {
+      display: none;
+    }
+  }
+}
+
+.popularity {
+  display: flex;
+  align-items: center;
+  gap: @space-2;
+
+  &__bar {
+    flex: 1;
+    height: 4px;
+    overflow: hidden;
+    border-radius: 2px;
+    background: @color-surface-raised;
+  }
+
+  &__fill {
+    display: block;
+    height: 100%;
+    background: color-mix(in srgb, @color-accent 70%, transparent);
+  }
+
+  &__count {
+    min-width: 3.5em;
+    color: @color-text-muted;
+    font-size: @font-size-xs;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+}
+
+// A song's 30-second preview: play / pause, progress, time.
+.preview {
+  display: inline-flex;
+  align-items: center;
+  gap: @space-2;
+
+  &--none {
+    padding-left: @space-2;
+    color: @color-text-muted;
+  }
+
+  &__button {
+    min-width: 28px;
+    height: 28px;
+    padding: 0;
+
+    .icon {
+      width: 1em;
+      height: 1em;
+    }
+  }
+
+  &__bar {
+    width: 64px;
+    height: 4px;
+    overflow: hidden;
+    border-radius: 2px;
+    background: color-mix(in srgb, @color-text-muted 30%, transparent);
+    cursor: pointer;
+  }
+
+  &__fill {
+    display: block;
+    height: 100%;
+    background: @color-accent;
+  }
+
+  &__time {
+    min-width: 2.5em;
+    color: @color-text-muted;
+    font-size: @font-size-xs;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+// Albums showing only those of one top song, with the way back to the categories.
+.discography__song-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: @space-2 @space-3;
+  padding: @space-2 @space-3;
+  border: 1px solid color-mix(in srgb, @color-accent 45%, transparent);
+  border-radius: @radius-md;
+  background: color-mix(in srgb, @color-accent 8%, transparent);
+}
+
+.external-artist__albums {
+  scroll-margin-top: @space-3;
 }
 
 // Admins: a missing album's card opens a menu of ways to find it (plugins' links).

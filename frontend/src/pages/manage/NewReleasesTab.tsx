@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { api, type NewRelease, type NewReleases } from "../../api/native";
 import { plural } from "../../format";
 import { usePreferences } from "../../preferences/PreferencesContext";
-import { CategoryFilter, ReleaseGroupCard, useChosenCategories } from "../artist/MissingAlbums";
+import { CategoryFilter, libraryArtistSource, ReleaseGroupCard, useChosenCategories } from "../artist/MissingAlbums";
 import { settingsUrl } from "../settings/tabs";
 
 const POLL_MS = 2000;
@@ -172,7 +172,7 @@ function Releases({ title, releases, empty }: { title: string; releases: NewRele
           {releases.map((release) => (
             <li key={`${release.artistId}-${release.mbid}`}>
               <ReleaseGroupCard
-                artistId={release.artistId}
+                source={libraryArtistSource(release.artistId)}
                 group={release}
                 admin
                 details={`${release.artistName} · ${releaseDate(release)}`}
