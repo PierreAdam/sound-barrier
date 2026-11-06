@@ -10,6 +10,8 @@ import type { PlayerController } from "./controller";
 interface Graph {
   context: AudioContext;
   analyser: AnalyserNode;
+  /** Finer and unsmoothed (2048 points): the perceived loudness of the lava lamp. */
+  detail: AnalyserNode;
 }
 
 let graph: Graph | null = null;
@@ -26,11 +28,23 @@ export function analyserFor(engine: PlayerController): AnalyserNode | null {
   const analyser = context.createAnalyser();
   analyser.fftSize = 512;
   analyser.smoothingTimeConstant = 0.78;
-  for (const element of elements) context.createMediaElementSource(element).connect(analyser);
+  const detail = context.createAnalyser();
+  detail.fftSize = 2048;
+  detail.smoothingTimeConstant = 0;
+  for (const element of elements) {
+    const source = context.createMediaElementSource(element);
+    source.connect(analyser);
+    source.connect(detail);
+  }
   analyser.connect(context.destination);
-  graph = { context, analyser };
+  graph = { context, analyser, detail };
   resumeAudio();
   return analyser;
+}
+
+/** The finer analyser (once analyserFor made the graph). */
+export function detailAnalyser(): AnalyserNode | null {
+  return graph?.detail ?? null;
 }
 
 /** Browsers start (or leave) an AudioContext suspended until a user gesture: while it is,

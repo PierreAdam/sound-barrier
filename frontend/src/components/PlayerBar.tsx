@@ -1,4 +1,4 @@
-import { type CSSProperties, type JSX, useState } from "react";
+import { type CSSProperties, type JSX } from "react";
 import { Link } from "react-router-dom";
 
 import { formatTime } from "../format";
@@ -15,7 +15,6 @@ import { albumUrl, artistUrl } from "../player/tracks";
 import { CoverArt } from "./CoverArt";
 import { Dropdown } from "./Dropdown";
 import { useNowPlaying } from "./NowPlaying";
-import { Visualizer } from "./Visualizer";
 import {
   CrossfadeIcon,
   LyricsIcon,
@@ -34,17 +33,6 @@ import {
 
 // Playback speeds of podcasts and audiobooks (the speed button cycles through them).
 export const SPEEDS = [1, 1.25, 1.5, 1.75, 2];
-
-// The small visualizer of the player bar: per browser, like the volume.
-const MINI_VISUALIZER_KEY = "sb.player.visualizer";
-
-function storedVisualizer(): boolean {
-  try {
-    return localStorage.getItem(MINI_VISUALIZER_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
 
 export const REPEAT_LABELS = { off: "Repeat: off", all: "Repeat: all", one: "Repeat: this track" } as const;
 
@@ -83,21 +71,10 @@ export function PlayerBar({ queueOpen, onToggleQueue }: { queueOpen: boolean; on
       ? engine.setSpokenSpeed(next)
       : update((current) => ({ ...current, player: { ...current.player, spokenSpeed: next } }));
   const pauseLabel = pauseAtEndLabel(current);
-  const [miniVisualizer, setMiniVisualizer] = useState(storedVisualizer);
   const chapters = current?.chapters;
   const chapter = chapters?.[state.chapter];
   const titleUrl = current && albumUrl(current);
   const artistLink = current && artistUrl(current);
-
-  function toggleVisualizer() {
-    const next = !miniVisualizer;
-    setMiniVisualizer(next);
-    try {
-      localStorage.setItem(MINI_VISUALIZER_KEY, next ? "1" : "0");
-    } catch {
-      // private browsing: only for this page
-    }
-  }
 
   return (
     // Mouse clicks on its buttons do not focus them: Space then still plays / pauses.
@@ -119,7 +96,7 @@ export function PlayerBar({ queueOpen, onToggleQueue }: { queueOpen: boolean; on
         <button
           className="player__cover-button"
           type="button"
-          aria-label="Now playing: lyrics and visualizer"
+          aria-label="Now playing: lyrics"
           disabled={disabled}
           onClick={nowPlaying.toggle}
         >
@@ -174,7 +151,6 @@ export function PlayerBar({ queueOpen, onToggleQueue }: { queueOpen: boolean; on
             </>
           )}
         </div>
-        {miniVisualizer && !disabled && <Visualizer className="player__visualizer" bars={16} />}
       </div>
 
       <div className="player__controls">
@@ -269,11 +245,11 @@ export function PlayerBar({ queueOpen, onToggleQueue }: { queueOpen: boolean; on
           </button>
         )}
         <button
-          className={`icon-button player__now-playing${nowPlaying.open ? " icon-button--active" : ""}`}
+          className={`icon-button player__now-playing${nowPlaying.view === "lyrics" ? " icon-button--active" : ""}`}
           type="button"
-          aria-label="Now playing: lyrics and visualizer"
-          aria-pressed={nowPlaying.open}
-          title="Now playing: lyrics and visualizer"
+          aria-label="Now playing: lyrics"
+          aria-pressed={nowPlaying.view === "lyrics"}
+          title="Now playing: lyrics"
           disabled={disabled}
           onClick={nowPlaying.toggle}
         >
@@ -282,12 +258,13 @@ export function PlayerBar({ queueOpen, onToggleQueue }: { queueOpen: boolean; on
         {/* Remote mode: nothing plays here to show. */}
         {!remote && (
           <button
-            className={`icon-button player__visualizer-toggle${miniVisualizer ? " icon-button--active" : ""}`}
+            className={`icon-button player__visualizer-toggle${nowPlaying.view === "visualizer" ? " icon-button--active" : ""}`}
             type="button"
-            aria-label="Visualizer in the player bar"
-            aria-pressed={miniVisualizer}
-            title={miniVisualizer ? "Visualizer: on" : "Visualizer: off"}
-            onClick={toggleVisualizer}
+            aria-label="Visualizer"
+            aria-pressed={nowPlaying.view === "visualizer"}
+            title="Visualizer"
+            disabled={disabled}
+            onClick={nowPlaying.toggleVisualizer}
           >
             <VisualizerIcon />
           </button>
@@ -321,8 +298,6 @@ export function PlayerBar({ queueOpen, onToggleQueue }: { queueOpen: boolean; on
           {span.left && <span className="player__time-context">{span.left}</span>}
         </span>
         <PlayerMenu
-          miniVisualizer={miniVisualizer}
-          onToggleVisualizer={toggleVisualizer}
           speed={speedReady ? speed : null}
           onSpeed={setSpeed}
           onSkip={skip}
@@ -413,15 +388,11 @@ function ServerListeners({ target }: { target: string }) {
  * container queries of .player in theme.less). It holds all of them, always.
  */
 function PlayerMenu({
-  miniVisualizer,
-  onToggleVisualizer,
   speed,
   onSpeed,
   onSkip,
   serverPlayer,
 }: {
-  miniVisualizer: boolean;
-  onToggleVisualizer(): void;
   speed: number | null; // null: preferences not loaded yet
   onSpeed(speed: number): void;
   onSkip(seconds: number): void;
@@ -498,9 +469,10 @@ function PlayerMenu({
               )}
             </>
           )}
-          {state.current && item("Now playing: lyrics", nowPlaying.open, nowPlaying.toggle, <LyricsIcon />)}
-          {!remote &&
-            item(miniVisualizer ? "Visualizer: on" : "Visualizer: off", miniVisualizer, onToggleVisualizer, <VisualizerIcon />)}
+          {state.current && item("Now playing: lyrics", nowPlaying.view === "lyrics", nowPlaying.toggle, <LyricsIcon />)}
+          {state.current &&
+            !remote &&
+            item("Visualizer", nowPlaying.view === "visualizer", nowPlaying.toggleVisualizer, <VisualizerIcon />)}
           {!serverPlayer && (
             <label className="player-menu__volume">
               <VolumeIcon muted={state.muted || state.volume === 0} />

@@ -6,23 +6,36 @@ import type { Track } from "../player/engine";
 import { usePlayer } from "../player/PlayerContext";
 import { albumUrl, artistUrl } from "../player/tracks";
 import { CoverArt } from "./CoverArt";
-import { FullScreenIcon, RemoveIcon } from "./Icons";
+import { FullScreenIcon, RemoveIcon, VisualizerIcon } from "./Icons";
 import { loadLyrics, Lyrics } from "./Lyrics";
 import { Visualizer } from "./Visualizer";
+import { setVisualizerStyle, useVisualizerStyle, VISUALIZER_STYLES } from "./visualizerStyles";
+
+/** What covers the page: the lyrics (with the cover), or the visualizer alone. */
+export type NowPlayingView = "lyrics" | "visualizer";
 
 interface NowPlayingValue {
-  open: boolean;
+  view: NowPlayingView | null; // null: closed
+  /** The lyrics: opened, or closed when they show. */
   toggle(): void;
+  /** The full-screen visualizer: opened, or closed when it shows. */
+  toggleVisualizer(): void;
   close(): void;
 }
 
 const NowPlayingContext = createContext<NowPlayingValue | null>(null);
 
 export function NowPlayingProvider({ children }: { children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const toggle = useCallback(() => setOpen((value) => !value), []);
-  const close = useCallback(() => setOpen(false), []);
-  return <NowPlayingContext.Provider value={{ open, toggle, close }}>{children}</NowPlayingContext.Provider>;
+  const [view, setView] = useState<NowPlayingView | null>(null);
+  const toggle = useCallback(() => setView((current) => (current === "lyrics" ? null : "lyrics")), []);
+  const toggleVisualizer = useCallback(
+    () => setView((current) => (current === "visualizer" ? null : "visualizer")),
+    [],
+  );
+  const close = useCallback(() => setView(null), []);
+  return (
+    <NowPlayingContext.Provider value={{ view, toggle, toggleVisualizer, close }}>{children}</NowPlayingContext.Provider>
+  );
 }
 
 export function useNowPlaying(): NowPlayingValue {
@@ -69,12 +82,18 @@ function useFullScreen(open: boolean) {
   return { full, toggle, exit };
 }
 
-/** Big cover, visualizer and lyrics (synced ones follow the song) of the current track. */
+/**
+ * Big cover, optional visualizer and lyrics (synced ones follow the song) of the current
+ * track; or the visualizer alone, over the page (view "visualizer").
+ */
 export function NowPlaying() {
-  const { open, close } = useNowPlaying();
+  const { view, close } = useNowPlaying();
+  const open = view !== null;
   const fullScreen = useFullScreen(open);
-  const { state } = usePlayer();
+  const { state, remote } = usePlayer();
   const location = useLocation();
+  const sideVisualizer = useSideVisualizer();
+  const visualizerStyle = useVisualizerStyle();
   const current = state.current;
   const artistLink = current ? artistUrl(current) : undefined;
   const albumLink = current ? albumUrl(current) : undefined;
@@ -93,15 +112,20 @@ export function NowPlaying() {
   useEffect(close, [location.pathname, close]);
 
   if (!open) return null;
+  const visualizer = view === "visualizer";
+  const fullScreenLabel = fullScreen.full ? "Exit full screen" : visualizer ? "Visualizer in full screen" : "Lyrics in full screen";
   return (
-    <section className={`now-playing${fullScreen.full ? " now-playing--full" : ""}`} aria-label="Now playing">
+    <section
+      className={`now-playing${fullScreen.full ? " now-playing--full" : ""}${visualizer ? " now-playing--visualizer" : ""}`}
+      aria-label={visualizer ? "Visualizer" : "Now playing"}
+    >
       {current && (
         <button
           className={`icon-button now-playing__full-screen${fullScreen.full ? " icon-button--active" : ""}`}
           type="button"
-          aria-label={fullScreen.full ? "Exit full screen" : "Lyrics in full screen"}
+          aria-label={fullScreenLabel}
           aria-pressed={fullScreen.full}
-          title={fullScreen.full ? "Exit full screen" : "Lyrics in full screen"}
+          title={fullScreenLabel}
           onClick={fullScreen.toggle}
         >
           <FullScreenIcon exit={fullScreen.full} />
@@ -111,23 +135,42 @@ export function NowPlaying() {
       <button className="icon-button now-playing__close" type="button" aria-label="Close" title="Close" onClick={close}>
         <RemoveIcon />
       </button>
-      {current ? (
+      {current && visualizer ? (
+        <VisualizerView track={current} artistLink={artistLink} albumLink={albumLink} />
+      ) : current ? (
         <div className="now-playing__body">
           <div className="now-playing__side">
             <CoverArt id={current.coverArt} size={420} className="now-playing__cover" alt="" />
-            <div className="now-playing__meta">
-              <h2 className="now-playing__title">{current.title}</h2>
-              <p className="now-playing__artist">
-                {artistLink ? <Link to={artistLink}>{current.artist}</Link> : current.artist}
-                {current.album && current.album !== current.title && (
-                  <>
-                    {" · "}
-                    {albumLink ? <Link to={albumLink}>{current.album}</Link> : current.album}
-                  </>
-                )}
-              </p>
+            <div className="now-playing__heading">
+              <div className="now-playing__meta">
+                <h2 className="now-playing__title">{current.title}</h2>
+                <p className="now-playing__artist">
+                  {artistLink ? <Link to={artistLink}>{current.artist}</Link> : current.artist}
+                  {current.album && current.album !== current.title && (
+                    <>
+                      {" · "}
+                      {albumLink ? <Link to={albumLink}>{current.album}</Link> : current.album}
+                    </>
+                  )}
+                </p>
+              </div>
+              {/* Remote mode: nothing plays here to show. */}
+              {!remote && (
+                <button
+                  className={`icon-button now-playing__visualizer-toggle${sideVisualizer.on ? " icon-button--active" : ""}`}
+                  type="button"
+                  aria-pressed={sideVisualizer.on}
+                  title={sideVisualizer.on ? "Visualizer: on" : "Visualizer: off"}
+                  aria-label="Visualizer under the cover"
+                  onClick={sideVisualizer.toggle}
+                >
+                  <VisualizerIcon />
+                </button>
+              )}
             </div>
-            <Visualizer className="now-playing__visualizer" bars={40} />
+            {sideVisualizer.on && !remote && (
+              <Visualizer key={visualizerStyle} className="now-playing__visualizer" style={visualizerStyle} bars={40} />
+            )}
           </div>
           {current.longForm ? <Spoken track={current} /> : <Lyrics songId={current.id} />}
         </div>
@@ -214,5 +257,87 @@ function Chapters() {
         </li>
       ))}
     </ol>
+  );
+}
+
+// --- the visualizer ----------------------------------------------------------------------
+
+/** The visualizer under the cover (lyrics view): off unless asked, per browser. */
+const SIDE_VISUALIZER_KEY = "sb.now-playing.visualizer";
+
+function storedSideVisualizer(): boolean {
+  try {
+    return localStorage.getItem(SIDE_VISUALIZER_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the visualizer shows under the cover, and the switch. */
+function useSideVisualizer(): { on: boolean; toggle(): void } {
+  const [on, setOn] = useState(storedSideVisualizer);
+  const toggle = useCallback(() => {
+    setOn((current) => {
+      try {
+        localStorage.setItem(SIDE_VISUALIZER_KEY, current ? "0" : "1");
+      } catch {
+        // private browsing: only for this page
+      }
+      return !current;
+    });
+  }, []);
+  return { on, toggle };
+}
+
+/** The visualizer over the whole view, its styles to choose from, the song in a corner. */
+function VisualizerView({
+  track,
+  artistLink,
+  albumLink,
+}: {
+  track: Track;
+  artistLink: string | undefined;
+  albumLink: string | undefined;
+}) {
+  const style = useVisualizerStyle();
+  const { remote } = usePlayer();
+  return (
+    <div className="visualizer-view">
+      <div className="visualizer-view__styles" role="radiogroup" aria-label="Visualizer style">
+        {VISUALIZER_STYLES.map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            role="radio"
+            aria-checked={style === option.id}
+            className={`visualizer-view__style${style === option.id ? " visualizer-view__style--active" : ""}`}
+            title={option.title}
+            onClick={() => setVisualizerStyle(option.id)}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+      {remote ? (
+        <p className="text-muted visualizer-view__remote">The music plays on another device: nothing to show here.</p>
+      ) : (
+        <Visualizer key={style} className="visualizer-view__canvas" style={style} bars={64} />
+      )}
+      <div className="visualizer-view__song">
+        <CoverArt id={track.coverArt} size={120} className="visualizer-view__cover" alt="" />
+        <div className="visualizer-view__meta">
+          <p className="visualizer-view__title">{track.title}</p>
+          <p className="visualizer-view__artist">
+            {artistLink ? <Link to={artistLink}>{track.artist}</Link> : track.artist}
+            {track.album && track.album !== track.title && (
+              <>
+                {" · "}
+                {albumLink ? <Link to={albumLink}>{track.album}</Link> : track.album}
+              </>
+            )}
+          </p>
+        </div>
+      </div>
+    </div>
   );
 }

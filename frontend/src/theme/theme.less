@@ -4122,18 +4122,6 @@ select.field__input {
     }
   }
 
-  // Right of the title (the track column has room; the right one does not).
-  &__visualizer {
-    width: 96px;
-    height: 32px;
-    flex: none;
-    margin-left: auto;
-
-    @media (max-width: @breakpoint-narrow) {
-      display: none;
-    }
-  }
-
   &__meta {
     display: flex;
     flex-direction: column;
@@ -4462,6 +4450,20 @@ select.field__input {
     }
   }
 
+  // The title and artist, the visualizer switch on their right.
+  &__heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: @space-2;
+    min-width: 0;
+  }
+
+  &__visualizer-toggle {
+    flex: none;
+  }
+
+  // Under the cover, when switched on.
   &__visualizer {
     width: 100%;
     height: 110px;
@@ -4530,7 +4532,8 @@ select.field__input {
       width: 96px;
     }
 
-    &__visualizer {
+    &__visualizer,
+    &__visualizer-toggle {
       display: none;
     }
   }
@@ -4552,7 +4555,8 @@ select.field__input {
     }
 
     &__cover,
-    &__visualizer {
+    &__visualizer,
+    &__visualizer-toggle {
       display: none;
     }
 
@@ -4586,6 +4590,122 @@ select.field__input {
     .lyrics {
       font-size: @font-size-xl;
     }
+  }
+}
+
+// The visualizer alone (player bar button): over the view, the styles at the top, the
+// song in a corner. Darker than the page, whatever the theme: the colors glow on it.
+.now-playing--visualizer {
+  background: color-mix(in srgb, @color-bg, #000 55%);
+}
+
+.visualizer-view {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: @space-4;
+  height: 100%;
+  max-width: 1600px;
+  margin: 0 auto;
+
+  &__styles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: @space-2;
+    padding-right: 76px + @space-2; // the full screen and close buttons
+  }
+
+  &__style {
+    padding: @space-1 @space-3;
+    border: 1px solid color-mix(in srgb, @color-text 18%, transparent);
+    border-radius: @radius-round;
+    background: color-mix(in srgb, @color-text 6%, transparent);
+    color: @color-text;
+    font: inherit;
+    font-size: @font-size-sm;
+    cursor: pointer;
+    transition: background @transition;
+
+    &:hover {
+      background: color-mix(in srgb, @color-text 12%, transparent);
+    }
+
+    &--active,
+    &--active:hover {
+      border-color: @color-accent;
+      background: @color-accent;
+      color: @color-accent-contrast;
+      font-weight: 600;
+    }
+  }
+
+  &__canvas {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+  }
+
+  &__remote {
+    align-self: center;
+    text-align: center;
+  }
+
+  &__song {
+    display: flex;
+    align-items: center;
+    gap: @space-4;
+    min-width: 0;
+  }
+
+  &__cover {
+    width: 64px;
+    flex: none;
+    border-radius: @radius-sm;
+    box-shadow: @shadow-card;
+  }
+
+  &__meta {
+    min-width: 0;
+  }
+
+  &__title {
+    overflow: hidden;
+    font-size: @font-size-lg;
+    font-weight: 700;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__artist {
+    overflow: hidden;
+    color: @color-text-muted;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    a {
+      color: inherit;
+    }
+
+    a:hover {
+      color: @color-accent;
+    }
+  }
+}
+
+// Full screen: the visualizer over everything, the styles and the song dimmed.
+.now-playing--full.now-playing--visualizer {
+  .visualizer-view__styles,
+  .visualizer-view__song {
+    opacity: 0.55;
+    transition: opacity @transition;
+
+    &:hover {
+      opacity: 1;
+    }
+  }
+
+  .visualizer-view {
+    max-width: none;
   }
 }
 
@@ -5049,8 +5169,7 @@ select.field__input {
 }
 
 @container player (max-width: 1020px) {
-  .player__time,
-  .player__visualizer {
+  .player__time {
     display: none;
   }
 }
