@@ -23,10 +23,8 @@ vec3 hue(vec3 c, float s) { const vec3 k = vec3(0.57735); float co = cos(s); ret
 
 const VERTEX = "attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }";
 
-/** The shader set up on this canvas, drawing over all of it (null: no WebGL, nothing is drawn). */
-export function shaderProgram(canvas: HTMLCanvasElement, fragment: string, uniforms: string[], label: string): ShaderProgram | null {
-  const gl = canvas.getContext("webgl", { antialias: false });
-  if (!gl) return null;
+/** The fragment shader compiled and linked with the full-canvas vertex shader (null: it failed, logged). */
+export function linkProgram(gl: WebGLRenderingContext, fragment: string, label: string): WebGLProgram | null {
   const shader = (type: number, source: string) => {
     const created = gl.createShader(type);
     if (!created) return null;
@@ -45,7 +43,19 @@ export function shaderProgram(canvas: HTMLCanvasElement, fragment: string, unifo
   gl.attachShader(program, vertexShader);
   gl.attachShader(program, fragmentShader);
   gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    console.error(`${label} program:`, gl.getProgramInfoLog(program));
+    return null;
+  }
+  return program;
+}
+
+/** The shader set up on this canvas, drawing over all of it (null: no WebGL, nothing is drawn). */
+export function shaderProgram(canvas: HTMLCanvasElement, fragment: string, uniforms: string[], label: string): ShaderProgram | null {
+  const gl = canvas.getContext("webgl", { antialias: false });
+  if (!gl) return null;
+  const program = linkProgram(gl, fragment, label);
+  if (!program) return null;
   gl.useProgram(program);
   // One triangle covering the whole canvas.
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());

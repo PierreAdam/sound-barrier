@@ -56,7 +56,7 @@ void main() {
 const NAMES = ["u_res", "u_time", "u_phase", "u_intensity", "u_bass", "u_kick", "u_flash", "u_accent", "u_water"];
 
 /** One drop as a lens: its slope (r, g), thickness (b), coverage (a, soft: drops merge). */
-function lens(size: number): HTMLCanvasElement {
+export function lens(size: number): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
   const context = canvas.getContext("2d");

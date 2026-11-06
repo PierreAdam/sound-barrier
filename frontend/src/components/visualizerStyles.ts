@@ -4,11 +4,12 @@
 import { useSyncExternalStore } from "react";
 
 import { lavaLamp } from "./lavaLamp";
+import { rainStreet } from "./rainStreet";
 import { rainyWindow } from "./rainyWindow";
 import { stormLake } from "./stormLake";
 import { band, type Frame, type Renderer } from "./visualizerFrame";
 
-export type VisualizerStyle = "bars" | "scope" | "spectrogram" | "ridges" | "led" | "lava" | "storm" | "window";
+export type VisualizerStyle = "bars" | "scope" | "spectrogram" | "ridges" | "led" | "lava" | "storm" | "window" | "street";
 
 export const VISUALIZER_STYLES: { id: VisualizerStyle; label: string; title: string }[] = [
   { id: "bars", label: "Bars", title: "Frequency bars, with falling peaks" },
@@ -19,11 +20,16 @@ export const VISUALIZER_STYLES: { id: VisualizerStyle; label: string; title: str
   { id: "lava", label: "Lava lamp", title: "Wax blobs: calm and big on quiet music, small and frantic on loud music" },
   { id: "storm", label: "Storm", title: "A lake at night: a drizzle on quiet music, a storm with lightning on loud music" },
   { id: "window", label: "Rainy window", title: "Rain on a window: more drops land and run down the louder the music" },
+  {
+    id: "street",
+    label: "Rain Street",
+    title: "Rain on a window, a crossroads at night behind it: cars, traffic lights, street lamps (heavier on the GPU)",
+  },
 ];
 
 /** Drawn with WebGL (a canvas of their own, no 2D context). */
 export function usesWebGL(style: VisualizerStyle): boolean {
-  return style === "lava" || style === "storm" || style === "window";
+  return style === "lava" || style === "storm" || style === "window" || style === "street";
 }
 
 export { band, type Frame, type Renderer } from "./visualizerFrame";
@@ -60,6 +66,8 @@ export function createRenderer(style: VisualizerStyle, bars: number): Renderer {
       return stormLake();
     case "window":
       return rainyWindow();
+    case "street":
+      return rainStreet();
     default:
       return barsWithPeaks(bars);
   }
