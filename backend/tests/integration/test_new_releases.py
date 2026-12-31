@@ -13,7 +13,7 @@ from app.core.db import Database
 from app.external import musicbrainz
 from app.models import ArtistInfo, ServerSetting
 from app.services import server_settings
-from tests.integration.conftest import SubsonicUser, signed_in
+from tests.integration.conftest import SubsonicUser, fake_web, signed_in
 from tests.integration.test_discography import AMON, TWILIGHT, FakeServices, _group, artists
 
 pytestmark = pytest.mark.integration
@@ -53,7 +53,7 @@ async def services(
     monkeypatch.setattr(musicbrainz.LIMITER, "interval", 0)
     fake = FakeReleases()
     real = app.state.http
-    app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(fake.handle))
+    app.state.http = fake_web(app, fake.handle)
     yield fake
     await app.state.discography_sync.wait()
     await app.state.http.aclose()

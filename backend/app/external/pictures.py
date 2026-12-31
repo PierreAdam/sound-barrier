@@ -2,7 +2,8 @@
 
 Each source is a `PictureProvider`; Deezer is the first one (no API key needed). Adding
 another (e.g. fanart.tv, which needs an API key and MusicBrainz ids) means one class here,
-one entry in PROVIDERS and, if it needs one, an API key in the external services settings.
+one entry in PROVIDERS, one in the web UI (pages/settings/externalFeatures.ts) and, if it
+needs one, an API key in the external services settings.
 """
 
 import asyncio

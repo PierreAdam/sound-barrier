@@ -110,8 +110,15 @@ export interface QueueState {
   position: number; // seconds into the current track
 }
 
+/** A track that could not be played (its file, or the connection). */
+export interface PlaybackProblem {
+  track: Track;
+  stopped: boolean; // paused on it; false: skipped
+}
+
 export interface EngineOptions {
   streamUrl(trackId: string): string;
+  onProblem?(problem: PlaybackProblem): void;
   createAudio?(): AudioLike;
   storage?: Pick<Storage, "getItem" | "setItem"> | null;
   now?(): number;
@@ -151,6 +158,8 @@ const FADE_TICK_MS = 50;
 /** "Pause at end of chapter": the exact stop is timed when the chapter ends within this. */
 const STOP_TIMER_SECONDS = 1.5;
 const UNDO_LEVELS = 20;
+/** Tracks in a row that cannot be played before it stops (the server is unreachable?). */
+const MAX_FAILURES = 5;
 const DECK_EVENTS = [
   "timeupdate",
   "durationchange",
@@ -200,6 +209,13 @@ export class PlayerEngine implements PlayerController {
   private startTries = 0;
   private startTimer: ReturnType<typeof setTimeout> | null = null;
   private tracedTicks = 0;
+  // The current track's audio failed: to be loaded again to play.
+  private failed = false;
+  // Tracks that failed in a row, and the first of them (where it stops).
+  private failures = 0;
+  private firstFailure: { key: number; position: number } | null = null;
+  // Its audio failed while crossfading into it: not tried again until it is its turn.
+  private noFadeInto: number | null = null;
 
   constructor(options: EngineOptions) {
     this.options = options;
@@ -236,7 +252,7 @@ export class PlayerEngine implements PlayerController {
    * engine kept by the provider no longer heard its decks (time and lyrics stood still).
    */
   attach(): void {
-    if (this.detach.length) return;
+    if (this.attached) return;
     this.decks.forEach((deck, deckIndex) => {
       for (const type of DECK_EVENTS) {
         const listener = () => this.onDeckEvent(deckIndex, type);
@@ -244,6 +260,11 @@ export class PlayerEngine implements PlayerController {
         this.detach.push(() => deck.removeEventListener(type, listener));
       }
     });
+  }
+
+  /** False once destroyed (signed out): nothing plays any more. */
+  get attached(): boolean {
+    return this.detach.length > 0;
   }
 
   destroy(): void {
@@ -275,6 +296,7 @@ export class PlayerEngine implements PlayerController {
       this.index = first ? startIndex : -1;
     }
     this.positionedKey = first && startAt !== undefined ? first.key : null;
+    this.failures = 0;
     this.load(true);
     if (first && startAt) {
       this.place(startAt);
@@ -379,6 +401,7 @@ export class PlayerEngine implements PlayerController {
   playAt(index: number): void {
     if (index < 0 || index >= this.order.length) return;
     this.index = index;
+    this.failures = 0;
     this.load(true);
   }
 
@@ -386,7 +409,9 @@ export class PlayerEngine implements PlayerController {
     const deck = this.deck;
     if (!this.currentEntry) return;
     if (deck.paused) {
-      void deck.play().catch(() => this.emit());
+      this.failures = 0;
+      if (this.failed) this.reload(true);
+      else this.play();
     } else {
       this.pause();
     }
@@ -408,6 +433,7 @@ export class PlayerEngine implements PlayerController {
     const next = nextIndex(this.index, this.order.length, this.repeatMode, false);
     if (next === null) return;
     this.index = next;
+    this.failures = 0;
     this.load(true);
   }
 
@@ -434,6 +460,7 @@ export class PlayerEngine implements PlayerController {
       return;
     }
     this.index = previous;
+    this.failures = 0;
     this.load(true);
   }
 
@@ -592,7 +619,7 @@ export class PlayerEngine implements PlayerController {
   private place(seconds: number): void {
     const deck = this.deck;
     this.clearStart();
-    if (deck.readyState >= HAVE_METADATA) {
+    if (deck.readyState >= HAVE_METADATA && !this.failed) {
       this.setTime(deck, seconds);
       return;
     }
@@ -692,10 +719,24 @@ export class PlayerEngine implements PlayerController {
     return this.spoken ? "off" : this.prefs.repeat;
   }
 
+  /** Plays the current track (not once destroyed: an answer may come after signing out). */
+  private play(): void {
+    if (this.attached) void this.deck.play().catch(() => this.emit());
+  }
+
+  /** Loads the current track again, where it was. */
+  private reload(autoplay: boolean, position = this.position): void {
+    this.load(autoplay);
+    if (position > 0) this.place(position);
+    this.emit();
+  }
+
   private load(autoplay: boolean): void {
     this.cancelFade();
     this.clearStopTimer();
     this.clearStart(); // a new source starts at 0
+    this.failed = false;
+    this.noFadeInto = null;
     this.tracedTicks = 0;
     const deck = this.deck;
     const entry = this.currentEntry;
@@ -710,7 +751,7 @@ export class PlayerEngine implements PlayerController {
     deck.src = this.options.streamUrl(entry.track.id);
     this.applySpeed(deck, entry.track);
     this.applyVolumes();
-    if (autoplay) void deck.play().catch(() => this.emit());
+    if (autoplay) this.play();
     this.emit();
   }
 
@@ -721,6 +762,11 @@ export class PlayerEngine implements PlayerController {
       this.onEnded();
       return;
     }
+    if (type === "error") {
+      this.onFailed();
+      return;
+    }
+    if (type === "timeupdate" && !this.failed && this.deck.currentTime > 0) this.failures = 0; // it plays
     this.followStart(type);
     if (type === "timeupdate") this.maybeStartCrossfade();
     if (type === "timeupdate" || type === "play") this.checkPauseAtEnd();
@@ -756,6 +802,46 @@ export class PlayerEngine implements PlayerController {
     this.stopTimer = null;
   }
 
+  /**
+   * The current track's audio failed (its file, or the connection). The browser still says
+   * it is playing. Music moves on to the next track, but stops when several fail in a row,
+   * back on the first of them. An audiobook or a podcast stops where it was: the next file
+   * is no replacement.
+   */
+  private onFailed(): void {
+    if (this.fade) {
+      this.finishFade(); // it was ending anyway
+      return;
+    }
+    const entry = this.currentEntry;
+    if (!entry) return;
+    this.failed = true;
+    if (this.deck.paused) {
+      this.emit(); // only preparing it: tried again when played
+      return;
+    }
+    if (this.failures === 0) this.firstFailure = { key: entry.key, position: this.position };
+    this.failures++;
+    const next = this.spoken ? null : nextIndex(this.index, this.order.length, this.repeatMode, true);
+    if (next !== null && next !== this.index && this.failures < MAX_FAILURES) {
+      this.index = next;
+      this.load(true);
+      this.options.onProblem?.({ track: entry.track, stopped: false });
+      return;
+    }
+    this.deck.pause();
+    this.failures = 0;
+    const first = this.firstFailure;
+    const back = this.order.findIndex((e) => e.key === first?.key);
+    if (first && back >= 0 && back !== this.index) {
+      this.index = back;
+      this.reload(false, first.position);
+    } else {
+      this.emit();
+    }
+    this.options.onProblem?.({ track: this.currentEntry?.track ?? entry.track, stopped: true });
+  }
+
   private onEnded(): void {
     if (this.fade) {
       this.finishFade();
@@ -781,7 +867,7 @@ export class PlayerEngine implements PlayerController {
     }
     if (next === this.index) {
       this.deck.currentTime = 0;
-      void this.deck.play().catch(() => this.emit());
+      this.play();
       return;
     }
     this.index = next;
@@ -798,20 +884,25 @@ export class PlayerEngine implements PlayerController {
     if (remaining > seconds) return;
     const next = nextIndex(this.index, this.order.length, this.prefs.repeat, true);
     const entry = next === null ? undefined : this.order[next];
-    if (next === null || !entry || entry.track.longForm) return;
+    if (next === null || !entry || entry.track.longForm || entry.key === this.noFadeInto) return;
 
     const incoming = this.otherDeck;
     incoming.src = this.options.streamUrl(entry.track.id);
     this.applySpeed(incoming, entry.track);
     incoming.volume = 0;
     incoming.muted = this.prefs.muted;
-    void incoming.play().catch(() => this.cancelFade());
-    this.fade = {
+    const fade = {
       timer: setInterval(() => this.fadeTick(), FADE_TICK_MS),
       next,
       start: this.now(),
       ms: Math.max(remaining, 0.1) * 1000,
     };
+    this.fade = fade;
+    void incoming.play().catch(() => {
+      if (this.fade !== fade) return; // over, or cancelled
+      this.noFadeInto = entry.key;
+      this.cancelFade();
+    });
   }
 
   private fadeTick(): void {
@@ -832,6 +923,7 @@ export class PlayerEngine implements PlayerController {
     this.active = 1 - this.active;
     this.index = this.fade.next;
     this.fade = null;
+    this.failed = false;
     this.applyVolumes();
     this.emit();
   }

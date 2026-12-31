@@ -11,7 +11,6 @@ Blocking (file system, tags): call it in a thread.
 """
 
 import re
-import shutil
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -419,10 +418,7 @@ def place(
             if target.exists():  # podcasts: an episode already imported
                 placed.skipped.append(target.name)
                 continue
-            if move:
-                shutil.move(source, target)
-            else:
-                shutil.copy2(source, target)
+            files.transfer(source, target, move=move)
             done.append((source, target))
             _write_tags(kind, target, metadata, entry, n, total)
             placed.files.append(target)
@@ -433,11 +429,7 @@ def place(
                 old.unlink()
             (folder / f"cover.{extension}").write_bytes(data)
     except Exception:
-        for source, target in done:
-            if move:
-                shutil.move(target, source)
-            else:
-                target.unlink(missing_ok=True)
+        files.undo_transfers(done, move=move)
         if not any(folder.iterdir()):
             folder.rmdir()
         raise

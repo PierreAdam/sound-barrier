@@ -21,7 +21,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from app.library_manager import tag_files
+from app.library_manager import files, tag_files
 from app.library_manager.tag_files import TagChange
 from app.library_manager.tagger import (
     Candidate,
@@ -278,6 +278,12 @@ class BeetsTagger(Tagger):
         gone = [
             item for item, _ in self._item_paths(lib, library_root) if not os.path.exists(item.path)
         ]
+        if gone and next(files.audio_files(library_root), None) is None:
+            # The same caution as the scanner: an unmounted drive, not a deleted library.
+            raise TaggerError(
+                f"No audio file in {library_root}: is the drive mounted? "
+                "beets' database is left as it is."
+            )
         for item in gone:
             item.remove(delete=False, with_album=True)
         return len(gone)

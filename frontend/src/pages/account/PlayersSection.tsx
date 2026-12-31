@@ -70,6 +70,8 @@ export function PlayersSection() {
   }
 
   const full = players !== null && players.players.length >= players.maxPlayers;
+  const queue = ({ songCount, updatedAt }: { songCount: number; updatedAt: string | null }) =>
+    `${plural(songCount, "track")} in its queue${updatedAt ? `, last saved ${formatDate(updatedAt)}` : ""}`;
   const thisBrowser = <span className="badge">this browser</span>;
   const use = (id: string | null) => (
     <button className="button" type="button" onClick={() => setWebPlayerId(username, id)}>
@@ -78,110 +80,103 @@ export function PlayersSection() {
   );
 
   return (
-    <section className="settings-section settings-section--wide" id="players">
+    <section className="settings-section settings-section--full" id="players">
       <h2 className="settings-section__title">Players and their queues</h2>
-      <p className="text-muted">
-        A player is where your web queue lives. Every browser plays the Shared queue, unless you give it a player of
-        its own here (e.g. “Phone”): your phone then keeps its queue while your computer keeps the Shared one. What
-        you listened to in audiobooks and podcasts follows your account, whatever the player.
-      </p>
-      <p className="text-muted">{SWITCH_HINT} Switch from here, or from the queue (above the player bar).</p>
+      <div className="players-layout">
+        <div className="players-layout__about">
+          <p className="text-muted">
+            A player is where your web queue lives. Every browser plays the Shared queue, unless you give it a player of
+            its own here (e.g. “Phone”): your phone then keeps its queue while your computer keeps the Shared one. What
+            you listened to in audiobooks and podcasts follows your account, whatever the player.
+          </p>
+          <p className="text-muted">{SWITCH_HINT} Switch from here, or from the queue (above the player bar).</p>
 
-      {players && (
-        <table className="users-table players-table">
-          <thead>
-            <tr>
-              <th>Player</th>
-              <th>Queue</th>
-              <th>Last saved</th>
-              <th aria-label="Actions" />
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>
-                Shared {playerId === null && thisBrowser}
-                <div className="text-muted players-table__note">Every browser without a player; cannot be removed</div>
-              </td>
-              <td>{plural(players.shared.songCount, "track")}</td>
-              <td>{formatDate(players.shared.updatedAt)}</td>
-              <td className="users-table__actions">{playerId !== null && use(null)}</td>
-            </tr>
-            {players.players.map((player) => (
-              <tr key={player.id}>
-                <td>
-                  {editing?.id === player.id ? (
-                    <form className="players-table__rename" onSubmit={onRename}>
-                      <input
-                        className="field__input"
-                        aria-label="New name"
-                        autoComplete="off"
-                        maxLength={40}
-                        required
-                        autoFocus
-                        value={editing.name}
-                        onChange={(e) => setEditing({ id: player.id, name: e.target.value })}
-                      />
-                      <button className="button button--primary" type="submit" disabled={busy}>
-                        Save
-                      </button>
-                      <button className="button" type="button" onClick={() => setEditing(null)}>
-                        Cancel
-                      </button>
-                    </form>
-                  ) : (
-                    <>
+          <form className="players-create" onSubmit={onCreate}>
+            <label className="field">
+              <span className="field__label">New player</span>
+              <input
+                className="field__input"
+                autoComplete="off"
+                maxLength={40}
+                placeholder="e.g. Phone"
+                required
+                disabled={full}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+            <button className="button button--primary" type="submit" disabled={busy || full || !name.trim()}>
+              Create player
+            </button>
+          </form>
+          {full && <p className="text-muted">You have {players.maxPlayers} players, the most there can be.</p>}
+          {error && <p className="text-error">{error}</p>}
+        </div>
+        {players && (
+          <div className="setting-rows">
+            <div className="setting-row">
+              <div className="setting-row__text">
+                <span className="setting-row__label">Shared {playerId === null && thisBrowser}</span>
+                <span className="field__help text-muted">Every browser without a player; cannot be removed</span>
+                <span className="field__help text-muted">{queue(players.shared)}</span>
+              </div>
+              {playerId !== null && <div className="setting-row__control">{use(null)}</div>}
+            </div>
+            {players.players.map((player) =>
+              editing?.id === player.id ? (
+                <form key={player.id} className="setting-row" onSubmit={onRename}>
+                  <input
+                    className="field__input"
+                    aria-label="New name"
+                    autoComplete="off"
+                    maxLength={40}
+                    required
+                    autoFocus
+                    value={editing.name}
+                    onChange={(e) => setEditing({ id: player.id, name: e.target.value })}
+                  />
+                  <div className="setting-row__control">
+                    <button className="button button--primary" type="submit" disabled={busy}>
+                      Save
+                    </button>
+                    <button className="button" type="button" onClick={() => setEditing(null)}>
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div key={player.id} className="setting-row">
+                  <div className="setting-row__text">
+                    <span className="setting-row__label">
                       {player.name} {player.id === playerId && thisBrowser}
-                    </>
-                  )}
-                </td>
-                <td>{plural(player.songCount, "track")}</td>
-                <td>{formatDate(player.updatedAt)}</td>
-                <td className="users-table__actions">
-                  {player.id !== playerId && use(player.id)}
-                  <button
-                    className="button"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => setEditing({ id: player.id, name: player.name })}
-                  >
-                    Rename
-                  </button>
-                  <button
-                    className="button button--danger"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => onDelete(player.id, player.name)}
-                  >
-                    Delete
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-
-      <form className="players-create" onSubmit={onCreate}>
-        <label className="field">
-          <span className="field__label">New player</span>
-          <input
-            className="field__input"
-            autoComplete="off"
-            maxLength={40}
-            placeholder="e.g. Phone"
-            required
-            disabled={full}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </label>
-        <button className="button button--primary" type="submit" disabled={busy || full || !name.trim()}>
-          Create player
-        </button>
-      </form>
-      {full && <p className="text-muted">You have {players.maxPlayers} players, the most there can be.</p>}
-      {error && <p className="text-error">{error}</p>}
+                    </span>
+                    <span className="field__help text-muted">{queue(player)}</span>
+                  </div>
+                  <div className="setting-row__control">
+                    {player.id !== playerId && use(player.id)}
+                    <button
+                      className="button"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setEditing({ id: player.id, name: player.name })}
+                    >
+                      Rename
+                    </button>
+                    <button
+                      className="button button--danger"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onDelete(player.id, player.name)}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              ),
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 }

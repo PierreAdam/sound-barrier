@@ -7,6 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.crypto import PasswordCipher
 from app.models import AppUser
 from app.services import music_folders, users
+from app.services.remote import RemoteHub
+from app.services.server_player import ServerPlayers
 from app.subsonic import schemas
 from app.subsonic.auth import decode_password_param
 from app.subsonic.envelope import Payload
@@ -107,7 +109,17 @@ async def update_user(ctx: SubsonicContext) -> Payload:
             )
     except users.UserError as error:
         raise _user_error(error) from None
+    if password:
+        await _end_connections(ctx, user)
     return None
+
+
+async def _end_connections(ctx: SubsonicContext, user: AppUser) -> None:
+    """The user's web sessions are over (new password, deleted): saved first, so that they
+    cannot connect again, then the remote control connections still open are ended."""
+    await ctx.session.commit()
+    hub: RemoteHub = ctx.request.app.state.remote
+    hub.sign_out(user.id)
 
 
 @registry.endpoint("deleteUser")
@@ -118,6 +130,9 @@ async def delete_user(ctx: SubsonicContext) -> Payload:
         await users.delete_user(ctx.session, ctx.user, user)
     except users.UserError as error:
         raise _user_error(error) from None
+    await _end_connections(ctx, user)
+    players: ServerPlayers = ctx.request.app.state.server_players
+    await players.remove(user.id)  # its stream needs no sign-in: it would go on
     return None
 
 
@@ -132,4 +147,5 @@ async def change_password(ctx: SubsonicContext) -> Payload:
         )
     except users.UserError as error:
         raise _user_error(error) from None
+    await _end_connections(ctx, user)
     return None

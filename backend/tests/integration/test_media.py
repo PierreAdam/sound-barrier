@@ -1,3 +1,4 @@
+import asyncio
 import io
 from pathlib import Path
 from typing import Any
@@ -174,3 +175,16 @@ async def test_folder_restrictions(
         target = song["albumId"] if method == "getAlbum" else song["id"]
         response = await client.get(f"/rest/{method}", params=restricted_user.params(id=target))
         assert response.json()["subsonic-response"]["error"]["code"] == 70, method
+
+
+async def test_first_requests_for_a_cover_at_the_same_time(
+    client: AsyncClient, dethklok: Path, user: SubsonicUser
+) -> None:
+    song = await first_song(client, user)
+    for size in range(300, 312):  # none of them cached yet
+        params = user.params(id=song["coverArt"], size=str(size))
+        answers = await asyncio.gather(
+            *(client.get("/rest/getCoverArt", params=params) for _ in range(6))
+        )
+        assert [a.headers["content-type"] for a in answers] == ["image/jpeg"] * 6
+        assert {Image.open(io.BytesIO(a.content)).size for a in answers} == {(size, size)}

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { type AudioLike, chapterIndex, PlayerEngine, type Track } from "./engine";
+import { type AudioLike, chapterIndex, type PlaybackProblem, PlayerEngine, type Track } from "./engine";
 import { nextIndex, previousIndex, shuffleEntries } from "./queue";
 
 class FakeAudio implements AudioLike {
@@ -68,11 +68,12 @@ class FakeAudio implements AudioLike {
 
 const tracks: Track[] = ["a", "b", "c", "d"].map((id) => ({ id, title: id.toUpperCase() }));
 
-function setup({ loaded = true } = {}) {
+function setup({ loaded = true, onProblem }: { loaded?: boolean; onProblem?(problem: PlaybackProblem): void } = {}) {
   const decks: FakeAudio[] = [];
   let now = 0;
   const engine = new PlayerEngine({
     streamUrl: (id) => `/stream/${id}`,
+    onProblem,
     createAudio: () => {
       const deck = new FakeAudio();
       if (!loaded) deck.readyState = 0;
@@ -572,5 +573,96 @@ describe("engine lifecycle", () => {
     engine.subscribe(() => seen.push(engine.getSnapshot().position));
     (decks[0] as FakeAudio).advance(42);
     expect(seen).toEqual([42]);
+  });
+});
+
+describe("audio that fails", () => {
+  function failing() {
+    const problems: string[] = [];
+    const all = setup({ onProblem: ({ track, stopped }) => problems.push(`${track.id} ${stopped ? "stopped" : "skipped"}`) });
+    const { engine, decks } = all;
+    // The browser's element goes on saying it plays (`paused` stays false).
+    const fail = () => decks[0]!.fire("error");
+    return { ...all, engine, problems, fail };
+  }
+
+  it("moves on to the next song", () => {
+    const { engine, problems, fail, playing } = failing();
+    engine.playQueue(tracks);
+    fail();
+    expect(engine.getSnapshot()).toMatchObject({ index: 1, playing: true });
+    expect(playing()?.src).toBe("/stream/b");
+    expect(problems).toEqual(["a skipped"]);
+  });
+
+  it("stops after a few in a row, back on the first, and tries it again when played", () => {
+    const { engine, decks, problems, fail } = failing();
+    engine.cycleRepeat(); // all: it would go round for ever
+    engine.playQueue(tracks);
+    decks[0]!.advance(50);
+    for (let i = 0; i < 5; i++) fail();
+    expect(engine.getSnapshot()).toMatchObject({ index: 0, playing: false });
+    expect(problems).toEqual(["a skipped", "b skipped", "c skipped", "d skipped", "a stopped"]);
+    fail(); // being prepared, not played: nothing more to say
+    expect(problems).toHaveLength(5);
+    decks[0]!.src = "";
+    engine.togglePlay();
+    expect(decks[0]!.src).toBe("/stream/a");
+    expect(engine.getSnapshot()).toMatchObject({ index: 0, playing: true, position: 50 });
+  });
+
+  it("counts the ones in a row only", () => {
+    const { engine, decks, problems, fail } = failing();
+    engine.cycleRepeat();
+    engine.playQueue(tracks);
+    for (let i = 0; i < 12; i++) {
+      fail();
+      decks[0]!.advance(1);
+    }
+    expect(engine.getSnapshot().playing).toBe(true);
+    expect(problems.every((p) => p.endsWith("skipped"))).toBe(true);
+  });
+
+  it("stops where it was in an audiobook, and at the end of the queue", () => {
+    const { engine, decks, problems, fail } = failing();
+    const book = tracks.map((track) => ({ ...track, longForm: true }));
+    engine.playQueue(book, 1);
+    decks[0]!.advance(120);
+    fail();
+    expect(engine.getSnapshot()).toMatchObject({ index: 1, playing: false, position: 120 });
+    engine.togglePlay();
+    expect(engine.getSnapshot()).toMatchObject({ index: 1, playing: true, position: 120 });
+
+    engine.playQueue(tracks, 3);
+    fail();
+    expect(engine.getSnapshot()).toMatchObject({ index: 3, playing: false });
+    expect(problems).toEqual(["b stopped", "d stopped"]);
+  });
+
+  it("does not try again and again to crossfade into it", async () => {
+    const { engine, decks, problems } = failing();
+    engine.setCrossfade(true);
+    engine.playQueue(tracks);
+    const incoming = decks[1]!;
+    const play = vi.spyOn(incoming, "play").mockRejectedValue(new Error("unreadable"));
+    decks[0]!.advance(196);
+    await Promise.resolve();
+    await Promise.resolve();
+    decks[0]!.advance(197);
+    decks[0]!.advance(198);
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(decks[0]!.volume).toBe(1);
+    decks[0]!.fire("ended");
+    expect(engine.getSnapshot()).toMatchObject({ index: 1, playing: true });
+    expect(problems).toEqual([]);
+  });
+
+  it("does not play once destroyed (signed out)", () => {
+    const { engine, playing } = setup();
+    engine.playQueue(tracks);
+    engine.destroy();
+    engine.togglePlay();
+    engine.playQueue(tracks);
+    expect(playing()).toBeUndefined();
   });
 });

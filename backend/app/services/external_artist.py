@@ -1,8 +1,9 @@
-"""Artists outside the library (a similar artist the library does not have): Last.fm
-profile and top songs, picture, MusicBrainz discography and the albums of the top songs,
-cached in `external_artist` (one row per artist name asked).
+"""Artists outside the library (a similar artist the library does not have): biography
+(Wikipedia, or Last.fm), similar artists and top songs (ListenBrainz, or Last.fm), picture,
+MusicBrainz discography and the albums of the top songs, cached in
+`external_artist` (one row per artist name asked).
 
-The page loads in steps, each with its own request: the profile (Last.fm, quick), then
+The page loads in steps, each with its own request: the profile (quick), then
 the discography (MusicBrainz), then the albums of the top songs (one MusicBrainz search
 per song, one per second). Song previews come from Deezer when played (nothing stored).
 """
@@ -20,15 +21,27 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import PasswordCipher
+from app.core.db import release
+from app.core.files import write_atomic
 from app.core.text import normalize
 from app.external import ExternalServiceError, deezer, musicbrainz
-from app.external.lastfm import LastFm
+from app.external.lastfm import LastFm, ProRequiredError
 from app.external.musicbrainz import ReleaseGroup
 from app.external.pictures import PROVIDERS
 from app.models import Artist, ExternalArtist
 from app.plugins.base import WantedAlbum
-from app.services import artist_info, discography, server_settings
+from app.services import (
+    artist_info,
+    biography,
+    discography,
+    discoveries,
+    lastfm_access,
+    server_settings,
+)
 from app.services.artist_info import PictureCredit, SimilarArtist
+from app.services.biography import Biography
+from app.services.discoveries import Credit, Discoveries
+from app.services.lastfm_access import LastFmAccess
 
 logger = logging.getLogger(__name__)
 
@@ -51,14 +64,22 @@ class Profile:
     id: uuid.UUID | None = None
     name: str = ""
     lastfm_url: str | None = None
-    summary: str | None = None
-    biography: str | None = None
+    biography: Biography = field(default_factory=Biography)
     listeners: int | None = None
     tags: list[str] = field(default_factory=list[str])
     similar: list[SimilarArtist] = field(default_factory=list[SimilarArtist])
+    similar_credit: Credit | None = None
     top_tracks: list[TopTrack] = field(default_factory=list[TopTrack])
+    top_tracks_credit: Credit | None = None
     picture: PictureCredit | None = None
     error: str | None = None  # last fetching problem (for admins)
+
+
+def _top_tracks(found: Discoveries) -> list[TopTrack]:
+    return [
+        TopTrack(str(t["title"]), int(t.get("listeners") or 0), int(t.get("playcount") or 0))
+        for t in artist_info.unique_top(found.top_tracks, TOP_TRACKS)
+    ]
 
 
 def picture_path(pictures_dir: Path, row_id: uuid.UUID) -> Path:
@@ -92,13 +113,23 @@ async def _row(session: AsyncSession, name: str, now: datetime) -> ExternalArtis
 
 
 async def _refresh_lastfm(
-    row: ExternalArtist, mbid: str | None, http: httpx.AsyncClient, key: str, now: datetime
+    session: AsyncSession,
+    row: ExternalArtist,
+    mbid: str | None,
+    http: httpx.AsyncClient,
+    access: LastFmAccess,
+    now: datetime,
 ) -> None:
-    client = LastFm(http, key)
+    assert access.key is not None
+    client = LastFm(http, access.key)
     try:
         found = await client.artist(row.name, mbid)
         # More than shown: the same song may come twice (remasters).
         tracks = await client.top_tracks(row.name, mbid, TOP_TRACKS * 2)
+    except ProRequiredError:  # about the key, not the artist: what is cached stays
+        row.info_error = row.info_fetched_at = None
+        await lastfm_access.record(session, access, now, pro_required=True)
+        return
     except ExternalServiceError as error:
         row.info_error = str(error)
         row.info_fetched_at = now
@@ -122,6 +153,7 @@ async def _refresh_lastfm(
     )
     row.info_error = None
     row.info_fetched_at = now
+    await lastfm_access.record(session, access, now, pro_required=False)
 
 
 async def _refresh_picture(
@@ -145,14 +177,7 @@ async def _refresh_picture(
         row.picture_source = row.picture_page_url = row.picture_content_type = None
         await asyncio.to_thread(path.unlink, missing_ok=True)
     else:
-
-        def write() -> None:
-            pictures_dir.mkdir(parents=True, exist_ok=True)
-            temporary = path.with_suffix(".tmp")
-            temporary.write_bytes(picture.data)
-            temporary.replace(path)
-
-        await asyncio.to_thread(write)
+        await asyncio.to_thread(write_atomic, path, picture.data)
         row.picture_source = provider.id
         row.picture_page_url = picture.page_url
         row.picture_content_type = picture.content_type
@@ -174,26 +199,45 @@ async def get(
     if in_library is not None:
         return Profile(library_artist_id=in_library)
     settings = await server_settings.get_external_services(session)
-    key = artist_info.lastfm_key(settings, cipher)
-    if key is None:  # nothing to show without Last.fm
-        return Profile(library_artist_id=None, name=name)
-
     now = datetime.now(UTC)
+    key = artist_info.lastfm_key(settings, cipher) if settings.uses_lastfm else None
+    lastfm = await lastfm_access.get(session, key, now)
     row = await _row(session, name.strip(), now)
     row.viewed_at = now
-    if artist_info.stale(row.info_fetched_at, row.info_error is not None, now, REFRESH_AFTER):
-        await _refresh_lastfm(row, mbid, http, key, now)
+    row.lastfm_mbid = row.lastfm_mbid or mbid
+    info_stale = artist_info.stale(
+        row.info_fetched_at, row.info_error is not None, now, REFRESH_AFTER
+    )
+    if lastfm.ask and info_stale:
+        await release(session)
+        await _refresh_lastfm(session, row, mbid, http, lastfm, now)
         # Last.fm may know it under the library's spelling or id.
         in_library = await library_artist(session, row.name, row.lastfm_mbid)
         if in_library is not None:
             await session.flush()
             return Profile(library_artist_id=in_library)
+    # Without an id there is no article: the library has no album to tell a namesake apart.
+    wikipedia = settings.biography_source == "wikipedia"
+    wiki_stale = artist_info.stale(
+        row.wiki_fetched_at, row.wiki_error is not None, now, REFRESH_AFTER
+    )
+    if wikipedia and (wiki_stale or row.wiki_mbid != row.lastfm_mbid):
+        await release(session)
+        await biography.refresh_wikipedia(row, row.lastfm_mbid, http, now)
+    listenbrainz = "listenbrainz" in settings.discovery_sources
+    token = artist_info.listenbrainz_token(settings, cipher) if listenbrainz else None
+    lb_stale = artist_info.stale(row.lb_fetched_at, row.lb_error is not None, now, REFRESH_AFTER)
+    if token and (lb_stale or row.lb_mbid != row.lastfm_mbid):
+        await release(session)
+        await discoveries.refresh(row, row.lastfm_mbid, token, http, now)
     source = settings.picture_source if settings.picture_source in PROVIDERS else None
     picture_stale = artist_info.stale(
         row.picture_fetched_at, row.picture_error is not None, now, REFRESH_AFTER
     )
-    if source and (picture_stale or row.picture_source not in (None, source)):
-        keys = artist_info.api_keys(settings, cipher)
+    keys = artist_info.api_keys(settings, cipher)
+    can_ask = source and PROVIDERS[source].needs_key in (None, *keys)
+    if source and can_ask and (picture_stale or row.picture_source not in (None, source)):
+        await release(session)
         await _refresh_picture(row, http, source, keys, pictures_dir, now)
     await session.flush()
 
@@ -204,24 +248,28 @@ async def get(
             row.picture_page_url,
             str(int(row.picture_fetched_at.timestamp())),
         )
-    return Profile(
+    profile = Profile(
         library_artist_id=None,
-        lastfm_configured=True,
+        lastfm_configured=key is not None,
         id=row.id,
         name=row.name,
-        lastfm_url=row.lastfm_url,
-        summary=row.summary,
-        biography=row.biography,
-        listeners=row.listeners,
-        tags=list(row.tags),
-        similar=await artist_info.similar_in_library(session, row.similar),
-        top_tracks=[
-            TopTrack(str(t["title"]), int(t.get("listeners") or 0), int(t.get("playcount") or 0))
-            for t in row.top_tracks
-        ],
+        biography=biography.choose(row, settings),
         picture=picture,
-        error=row.info_error or row.picture_error,
+        error=(row.info_error if lastfm.works else None)
+        or (row.lb_error if token else None)
+        or (row.wiki_error if wikipedia else None)
+        or row.picture_error,
     )
+    if key is not None:
+        profile.lastfm_url = row.lastfm_url
+        profile.listeners = row.listeners
+        profile.tags = list(row.tags)
+    found = discoveries.choose(row, settings)
+    profile.similar = await artist_info.similar_in_library(session, found.similar)
+    profile.similar_credit = found.similar_credit
+    profile.top_tracks = _top_tracks(found)
+    profile.top_tracks_credit = found.top_tracks_credit
+    return profile
 
 
 # --- discography (MusicBrainz) ----------------------------------------------------------
@@ -287,6 +335,7 @@ async def get_discography(
         return None
     if not enabled:
         return discography.Discography(enabled=False)
+    await release(session)
     await _ensure_discography(row, http, datetime.now(UTC))
     await session.flush()
     categories, entries = discography.match(_groups(row), [], {}, datetime.now(UTC).date())
@@ -309,10 +358,11 @@ async def track_albums(
     row, enabled = await _musicbrainz_row(session, row_id)
     if row is None:
         return None
-    titles = [str(t["title"]) for t in row.top_tracks]
+    titles = [t.title for t in _top_tracks(await discoveries.current(session, row))]
     if not enabled:
         return [discography.TrackAlbums(title, []) for title in titles]
     now = datetime.now(UTC)
+    await release(session)
     await _ensure_discography(row, http, now)
     if discography.track_albums_reset(row.track_albums_fetched_at, now):
         row.track_albums = {}
@@ -380,8 +430,11 @@ async def preview(
     """A fresh Deezer preview link for one of the artist's top songs (None: Deezer has
     none). ExternalServiceError if Deezer is not reachable."""
     row = await session.get(ExternalArtist, row_id)
-    if row is None or not any(t["title"] == title for t in row.top_tracks):
+    if row is None:
         return None
+    if all(t.title != title for t in _top_tracks(await discoveries.current(session, row))):
+        return None
+    await release(session)
     return await deezer.preview(http, row.name, title)
 
 

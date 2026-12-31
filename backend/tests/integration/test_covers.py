@@ -17,7 +17,7 @@ from app.models import Album
 from app.scanner.scanner import run_scan
 from app.scanner.tags import extract_picture
 from tests.audio import COVER_JPG, album_tracks
-from tests.integration.conftest import SubsonicUser, signed_in
+from tests.integration.conftest import SubsonicUser, fake_web, signed_in
 
 pytestmark = pytest.mark.integration
 
@@ -65,7 +65,7 @@ def fake_deezer(request: httpx.Request) -> httpx.Response:
 @pytest.fixture
 async def deezer(app: FastAPI) -> AsyncIterator[None]:
     real = app.state.http
-    app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(fake_deezer))
+    app.state.http = fake_web(app, fake_deezer)
     yield
     await app.state.http.aclose()
     app.state.http = real
@@ -170,9 +170,14 @@ async def test_fanart_covers(
         # Without a fanart.tv key: Deezer only.
         found = (await web.get(f"/api/albums/{album_id}/cover-search")).json()
         assert {r["source"] for r in found["results"]} == {"deezer"}
-        await web.put("/api/external/settings", json={"fanartKey": "fanart-key"})
+        settings = {"fanartKey": "fanart-key", "coverSources": ["fanarttv"]}
+        await web.put("/api/external/settings", json=settings)
         found = (await web.get(f"/api/albums/{album_id}/cover-search")).json()
         fanart = [r for r in found["results"] if r["source"] == "fanarttv"]
         assert [r["imageUrl"] for r in fanart] == [FANART_COVER]
+        assert len(found["results"]) == 1  # Deezer is not chosen any more
         assert (await web.get(fanart[0]["thumbnailUrl"])).status_code == 200
-        await web.put("/api/external/settings", json={"fanartKey": ""})
+        await web.put(
+            "/api/external/settings",
+            json={"fanartKey": "", "coverSources": ["deezer", "coverartarchive"]},
+        )

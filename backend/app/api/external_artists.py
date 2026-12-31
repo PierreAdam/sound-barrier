@@ -10,11 +10,18 @@ from fastapi.responses import FileResponse
 
 from app.api.deps import AdminCaller, ApiModel, CurrentCaller, DbSession, cipher
 from app.api.discography import DiscographyOut, PluginLinksOut, discography_out
-from app.api.external import PreviewOut, SimilarArtistOut, TrackAlbumsOut, track_albums_out
+from app.api.external import (
+    CreditOut,
+    PreviewOut,
+    SimilarArtistOut,
+    TrackAlbumsOut,
+    credit_out,
+    track_albums_out,
+)
 from app.api.plugins import link_out
 from app.core.config import Settings
 from app.external import ExternalServiceError, musicbrainz
-from app.services import external_artist, plugins
+from app.services import artist_info, external_artist, plugins
 
 router = APIRouter(prefix="/external-artists", tags=["external-artists"])
 
@@ -52,10 +59,14 @@ class ExternalArtistOut(ApiModel):
     lastfm_url: str | None
     summary: str | None
     biography: str | None
+    biography_source: str | None  # "wikipedia" or "lastfm", to credit (with its page)
+    biography_url: str | None
     listeners: int | None
     tags: list[str]
     similar: list[SimilarArtistOut]
+    similar_credit: CreditOut | None
     top_tracks: list[TopTrackOut]  # most popular first
+    top_tracks_credit: CreditOut | None
     picture: ExternalPictureOut | None
     error: str | None  # admins only
 
@@ -64,7 +75,7 @@ class ExternalArtistOut(ApiModel):
 async def get_external_artist(
     name: str, request: Request, caller: CurrentCaller, session: DbSession, mbid: str | None = None
 ) -> ExternalArtistOut:
-    """An artist outside the library, by name (and MusicBrainz id when known): Last.fm
+    """An artist outside the library, by name (and MusicBrainz id when known):
     biography, similar artists and top songs, and picture (fetched first if needed)."""
     if not name.strip():
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "No artist name")
@@ -86,11 +97,18 @@ async def get_external_artist(
         id=found.id,
         name=found.name,
         lastfm_url=found.lastfm_url,
-        summary=found.summary,
-        biography=found.biography,
+        summary=found.biography.summary,
+        biography=found.biography.text,
+        biography_source=found.biography.source,
+        biography_url=found.biography.url,
         listeners=found.listeners,
         tags=found.tags,
-        similar=[SimilarArtistOut(name=s.name, id=s.artist_id, mbid=s.mbid) for s in found.similar],
+        similar=[
+            SimilarArtistOut(name=s.name, id=s.artist_id, mbid=s.mbid)
+            for s in artist_info.similar_shown(found.similar)
+        ],
+        similar_credit=credit_out(found.similar_credit),
+        top_tracks_credit=credit_out(found.top_tracks_credit),
         top_tracks=[
             TopTrackOut(title=t.title, listeners=t.listeners, playcount=t.playcount)
             for t in found.top_tracks

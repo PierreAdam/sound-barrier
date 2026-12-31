@@ -61,7 +61,7 @@ export function LibrarySection() {
   }
 
   return (
-    <section className="settings-section settings-section--wide">
+    <section className="settings-section">
       <h2 className="settings-section__title">Library</h2>
       {folder !== undefined && (
         <FolderForm

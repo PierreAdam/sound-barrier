@@ -5,7 +5,7 @@ import { api, type Discography, type ExternalArtist, type TrackAlbum } from "../
 import { useSession } from "../auth/AuthContext";
 import { ExternalIcon } from "../components/Icons";
 import { formatCount } from "../format";
-import { AboutPanel, LastFmLink } from "./artist/AboutPanel";
+import { AboutPanel, CreditLink, creditName } from "./artist/AboutPanel";
 import {
   CategoryFilter,
   DiscographySections,
@@ -22,7 +22,7 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 
 /**
- * An artist outside the library, followed from "Similar artists": Last.fm profile, top
+ * An artist outside the library, followed from "Similar artists": biography, top
  * songs with their albums and 30-second previews, and the discography (MusicBrainz) with
  * the ways to find its albums. Each part shows as soon as it is loaded.
  */
@@ -54,24 +54,7 @@ export function ExternalArtistPage() {
   if (error) return <p className="text-error">{error}</p>;
   if (!artist) return <p className="text-muted">Loading {name}…</p>;
   if (artist.libraryArtistId) return <Navigate to={`/artists/${artist.libraryArtistId}`} replace />;
-  if (!artist.lastfmConfigured || !artist.id) {
-    return (
-      <div className="page">
-        <h1 className="artist-header__name">{name}</h1>
-        <p className="text-muted">
-          {name} is not in your library.{" "}
-          {user.adminRole ? (
-            <>
-              Add a Last.fm API key in <Link className="link" to={settingsUrl("external")}>Settings → External services</Link> to see
-              their profile.
-            </>
-          ) : (
-            "Their profile needs a Last.fm API key (an admin can add it)."
-          )}
-        </p>
-      </div>
-    );
-  }
+  if (!artist.id) return null;
   return <Profile key={artist.id} artist={artist} id={artist.id} admin={user.adminRole} />;
 }
 
@@ -179,32 +162,30 @@ function Profile({ artist, id, admin }: { artist: ExternalArtist; id: string; ad
 
       <AboutPanel
         name={artist.name}
-        summary={artist.summary}
-        biography={artist.biography}
+        about={artist}
         similar={artist.similar}
-        lastfmUrl={artist.lastfmUrl}
+        similarCredit={artist.similarCredit}
         picture={picture}
         footer={admin && artist.error && <p className="text-error">Last fetch: {artist.error}</p>}
       />
 
-      <section className="panel">
-        <h2 className="panel__title">Top songs</h2>
-        {artist.topTracks.length ? (
+      {artist.topTracks.length > 0 && (
+        <section className="panel">
+          <h2 className="panel__title">Top songs</h2>
           <TopSongs
+            source={creditName(artist.topTracksCredit)}
             rows={artist.topTracks.map((track) => ({ ...track, song: null }))}
             albums={trackAlbums}
             previews={previews}
             onShowAlbums={showAlbumsOf}
           />
-        ) : (
-          <p className="text-muted">Last.fm knows no song of {artist.name}.</p>
-        )}
-        {previews.error && <p className="text-error">{previews.error}</p>}
-        <p className="credit">
-          Popularity (listeners) from <LastFmLink url={artist.lastfmUrl} />
-          {discography?.enabled && " · albums from MusicBrainz"} · 30-second previews from Deezer.
-        </p>
-      </section>
+          {previews.error && <p className="text-error">{previews.error}</p>}
+          <p className="credit">
+            Popularity (listeners) from {artist.topTracksCredit && <CreditLink credit={artist.topTracksCredit} />}
+            {discography?.enabled && " · albums from MusicBrainz"} · 30-second previews from Deezer.
+          </p>
+        </section>
+      )}
 
       <section className="panel external-artist__albums" ref={albumsPanel}>
         <h2 className="panel__title">Albums</h2>
@@ -248,7 +229,7 @@ function ExternalDiscography({
   if (!discography.enabled) {
     return (
       <p className="text-muted">
-        MusicBrainz lookups are turned off
+        Discographies are turned off
         {admin && (
           <>
             {" "}

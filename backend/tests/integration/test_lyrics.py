@@ -15,7 +15,7 @@ from app.models import ServerSetting, Song
 from app.scanner.scanner import run_scan
 from app.services import server_settings
 from tests.audio import make_track
-from tests.integration.conftest import SubsonicUser, signed_in
+from tests.integration.conftest import SubsonicUser, fake_web, signed_in
 
 pytestmark = pytest.mark.integration
 
@@ -44,7 +44,7 @@ class FakeLrclib:
 async def lrclib(app: FastAPI, db: Database) -> AsyncIterator[FakeLrclib]:
     fake = FakeLrclib()
     real = app.state.http
-    app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(fake.handle))
+    app.state.http = fake_web(app, fake.handle)
     yield fake
     await app.state.http.aclose()
     app.state.http = real
@@ -143,7 +143,7 @@ async def test_lrclib_down(
     async def down(request: httpx.Request) -> httpx.Response:
         return httpx.Response(503)
 
-    app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(down))
+    app.state.http = fake_web(app, down)
     async with signed_in(app, user) as web:
         nothing = (await web.get(f"/api/songs/{songs['Nothing']}/lyrics")).json()
         assert (nothing["found"], nothing["unavailable"]) == (False, True)  # not "none"
@@ -152,7 +152,7 @@ async def test_lrclib_down(
         assert (tagged["source"], tagged["unavailable"]) == ("embedded", False)
     # Up again: asked again (nothing was remembered).
     await app.state.http.aclose()
-    app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(lrclib.handle))
+    app.state.http = fake_web(app, lrclib.handle)
     async with signed_in(app, user) as web:
         found = (await web.get(f"/api/songs/{songs['Tagged']}/lyrics")).json()
     assert found["source"] == "lrclib"

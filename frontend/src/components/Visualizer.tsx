@@ -31,6 +31,8 @@ export function Visualizer({
   // Kept across pause / play: the spectrogram and the ridgelines keep their history.
   const render = useMemo(() => createRenderer(style, bars), [style, bars]);
 
+  useEffect(() => () => render.dispose?.(), [render]);
+
   useEffect(() => {
     const element = canvas.current;
     if (!element) return;

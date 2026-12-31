@@ -183,7 +183,8 @@ class Tagger(ABC):
             tag_files.embed_picture(path, jpeg)
 
     def forget_missing(self, library_root: Path) -> int:
-        """Removes the entries whose file is gone from the tagger's database."""
+        """Removes the entries whose file is gone from the tagger's database. TaggerError
+        when the library looks unmounted."""
         return 0
 
     def forget(self, paths: list[Path], library_root: Path) -> None:  # noqa: B027

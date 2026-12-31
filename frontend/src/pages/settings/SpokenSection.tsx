@@ -24,17 +24,20 @@ export function SpokenSection() {
   }, []);
 
   return (
-    <section className="settings-section settings-section--wide">
+    <section className="settings-section settings-section--full">
       <h2 className="settings-section__title">Podcasts and audiobooks</h2>
       <p className="text-muted">
         Kept apart from the music, each in its own folder. Subsonic apps get both as podcasts. Import them with
         Library Management → Import ("Import as"), or copy them into their folder.
       </p>
       {error && <p className="text-error">{error}</p>}
-      {folders &&
-        (["podcasts", "audiobooks"] as const).map((kind) => (
-          <SpokenFolderForm key={kind} kind={kind} current={folders[kind]} onSaved={setFolders} />
-        ))}
+      {folders && (
+        <div className="spoken-folders">
+          {(["podcasts", "audiobooks"] as const).map((kind) => (
+            <SpokenFolderForm key={kind} kind={kind} current={folders[kind]} onSaved={setFolders} />
+          ))}
+        </div>
+      )}
     </section>
   );
 }

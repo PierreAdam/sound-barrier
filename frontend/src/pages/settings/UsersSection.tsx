@@ -40,7 +40,7 @@ export function UsersSection() {
   }
 
   return (
-    <section className="settings-section settings-section--wide">
+    <section className="settings-section settings-section--full">
       <h2 className="settings-section__title">Users</h2>
       {error && <p className="text-error">{error}</p>}
       <table className="users-table">

@@ -15,7 +15,7 @@ from app.core.db import Database
 from app.external import musicbrainz
 from app.models import ArtistInfo, ServerSetting
 from app.plugins.search_links import icons
-from tests.integration.conftest import SubsonicUser, signed_in
+from tests.integration.conftest import SubsonicUser, fake_web, signed_in
 from tests.integration.test_discography import LIVE, FakeServices, artists
 
 pytestmark = pytest.mark.integration
@@ -62,7 +62,7 @@ async def sites(
     monkeypatch.setattr(icons, "resolve", resolve)
     fake = FakeSites()
     real = app.state.http
-    app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(fake.handle))
+    app.state.http = fake_web(app, fake.handle)
     yield fake
     await app.state.http.aclose()
     app.state.http = real

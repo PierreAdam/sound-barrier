@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { CAR, Crossroads, GREEN, LAMPS, MAX_BUILDINGS, offRoads, ORANGE, RED, signalAt, STOP } from "./rainStreetScene";
+import { CAR, CAR_MODELS, Crossroads, GREEN, LAMPS, MAX_BUILDINGS, offRoads, ORANGE, RED, signalAt, STOP } from "./rainStreetScene";
 
 /** A seeded random (mulberry32): the same traffic at every run. */
 function seeded(seed: number): () => number {
@@ -62,6 +62,30 @@ describe("Rain street's crossroads", () => {
     crossroads.place();
     expect(crossroads.carCount).toBeLessThanOrEqual(12);
     expect(crossroads.carCount).toBeGreaterThan(0);
+  });
+
+  it("sends cars of every kind, each with its model and place", () => {
+    const crossroads = new Crossroads(seeded(5));
+    const seen = new Set<string>();
+    for (let frame = 0; frame < 30 * 900; frame++) {
+      crossroads.step(1 / 30, 1);
+      if (frame % 30) continue;
+      crossroads.place();
+      for (let i = 0; i < crossroads.carCount; i++) {
+        seen.add(CAR_MODELS[crossroads.carModel[i] ?? -1] ?? "unknown");
+        const [x = 0, z = 0, dx = 0, dz = 0] = crossroads.carPose.subarray(i * 4, i * 4 + 4);
+        expect(Math.hypot(dx, dz)).toBeCloseTo(1, 5);
+        expect(offRoads(x, z, 0)).toBe(false);
+      }
+    }
+    expect([...seen].sort()).toEqual([...CAR_MODELS].sort());
+  }, 20_000);
+
+  it("gives each signal the light of its road", () => {
+    const crossroads = new Crossroads(seeded(6));
+    crossroads.step(10, 0); // road 0 green, road 1 red
+    crossroads.place();
+    expect([...crossroads.signalState]).toEqual([GREEN, GREEN, RED, RED]);
   });
 
   it("puts lamps beside the roads and buildings off them", () => {

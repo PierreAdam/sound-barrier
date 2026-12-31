@@ -76,6 +76,7 @@ PRIME_SLACK_SECONDS = 0.2
 OUTPUT_CHUNK = 4096
 LISTENER_BACKLOG = 512  # output chunks (~85 s at 192 kbps): slower listeners are dropped
 LATE_RESET_SECONDS = 1.0  # further behind than this (stalled): the pace starts over
+MAX_UNREADABLE = 10  # files in a row without any sound: it stops (the disk is offline?)
 RESTART_THRESHOLD_SECONDS = 3.0  # "previous" restarts the track after this
 HEARTBEAT_SECONDS = 10.0  # the state is reported this often while playing (remotes' clocks)
 TIMELINE_LENGTH = 16  # changes kept for the Cast receiver (what its device plays, late)
@@ -360,6 +361,7 @@ class ServerPlayer:
         self._decoded = 0  # PCM bytes sent from the current decoder
         self._decoder_speed = 1.0  # the speed the current decoder plays at
         self._decoder: asyncio.subprocess.Process | None = None
+        self._unreadable = 0  # files in a row that gave no sound
         self._encoders: dict[int, _Encoder] = {}  # by bit rate: BIT_RATE's always
         self._recent: deque[bytes] = deque(maxlen=RECENT_FRAMES)  # of sound sent to them
         self._joining = 0  # listeners waiting for their burst: the pump goes on for them
@@ -421,6 +423,7 @@ class ServerPlayer:
         if name in ("playQueue", "add", "playNext"):
             entries = await self._entries(command.get("tracks"))
         async with self._lock:
+            self._unreadable = 0  # the user acts: tried again
             await self._apply(name, command, entries)
             self._mark()
         self._changed.set()
@@ -846,7 +849,8 @@ class ServerPlayer:
             await self._open(end)
 
     async def _next_frame(self) -> bytes:
-        """20 ms of what is playing: the current track, silence when paused."""
+        """20 ms of what is playing: the current track, silence when paused (or instead of a
+        file that cannot be read: one per frame, so that commands still get through)."""
         async with self._lock:
             while self._playing and self._decoder is not None:
                 assert self._decoder.stdout is not None
@@ -854,11 +858,22 @@ class ServerPlayer:
                     frame = await self._decoder.stdout.readexactly(FRAME_BYTES)
                 except asyncio.IncompleteReadError as end:
                     frame = end.partial
+                if frame:
+                    self._unreadable = 0
                 if len(frame) == FRAME_BYTES:
                     before = self.position
                     self._decoded += FRAME_BYTES
                     await self._check_pause_at_end(before)
                     return frame
+                if not frame and self._decoded == 0:
+                    self._unreadable += 1
+                    if self._unreadable >= MAX_UNREADABLE:
+                        log.warning("Server player: no file can be read, stopped")
+                        self._unreadable = 0
+                        await self._load(0.0, play=False)
+                    else:
+                        await self._ended()
+                    return SILENCE
                 await self._ended()
                 if frame:
                     return frame + bytes(FRAME_BYTES - len(frame))
@@ -899,6 +914,7 @@ class ServerPlayers:
     def __init__(self, hub: RemoteHub) -> None:
         self._hub = hub
         self._by_user: dict[uuid.UUID, tuple[ServerPlayer, Member]] = {}
+        self._lock = asyncio.Lock()  # one starts or stops at a time (two tabs asking)
 
     def of(self, user_id: uuid.UUID) -> ServerPlayer | None:
         found = self._by_user.get(user_id)
@@ -910,9 +926,11 @@ class ServerPlayers:
         )
 
     async def ensure(self, user_id: uuid.UUID, ffmpeg: str, resolve: Resolve) -> ServerPlayer:
-        found = self._by_user.get(user_id)
-        if found is not None:
-            return found[0]
+        async with self._lock:
+            found = self._by_user.get(user_id)
+            return found[0] if found else await self._start(user_id, ffmpeg, resolve)
+
+    async def _start(self, user_id: uuid.UUID, ffmpeg: str, resolve: Resolve) -> ServerPlayer:
         player = ServerPlayer(ffmpeg, resolve)
         member = self._hub.join(user_id, player.on_hub_message, kind="server")
         player.target_id = member.id
@@ -920,7 +938,12 @@ class ServerPlayers:
         async def report(message: dict[str, Any]) -> None:
             await self._hub.handle(member, message)
 
-        await player.start(report)
+        try:
+            await player.start(report)
+        except Exception:
+            await self._hub.leave(member)
+            await player.close()
+            raise
         await self._hub.handle(
             member,
             {
@@ -935,11 +958,12 @@ class ServerPlayers:
         return player
 
     async def remove(self, user_id: uuid.UUID) -> None:
-        found = self._by_user.pop(user_id, None)
-        if found is not None:
-            player, member = found
-            await self._hub.leave(member)
-            await player.close()
+        async with self._lock:
+            found = self._by_user.pop(user_id, None)
+            if found is not None:
+                player, member = found
+                await self._hub.leave(member)
+                await player.close()
 
     async def close(self) -> None:
         for user_id in list(self._by_user):

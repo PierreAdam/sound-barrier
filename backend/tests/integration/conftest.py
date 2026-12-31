@@ -1,9 +1,13 @@
+import asyncio
+import inspect
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -63,6 +67,35 @@ async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
 @pytest.fixture
 def db(app: FastAPI) -> Database:
     return app.state.db
+
+
+def fake_web(app: FastAPI, handle: Callable[[httpx.Request], Any]) -> AsyncClient:
+    """An HTTP client answered by `handle` instead of the web services. It also checks that
+    no database connection is held meanwhile: a slow service would block the server. (Not
+    an exception: the code under test may take it for a service that is down.)"""
+
+    async def answer(request: httpx.Request) -> httpx.Response:
+        pool = app.state.db.engine.pool
+        for _ in range(50):  # other requests may be at work: theirs come back soon
+            if pool.checkedout() == 0:
+                break
+            await asyncio.sleep(0.01)
+        else:
+            HELD.append(f"{request.method} {request.url}")
+        response = handle(request)
+        return await response if inspect.isawaitable(response) else response
+
+    return AsyncClient(transport=httpx.MockTransport(answer))
+
+
+HELD: list[str] = []
+
+
+@pytest.fixture(autouse=True)
+def no_connection_held_during_web_lookups() -> Iterator[None]:
+    HELD.clear()
+    yield
+    assert not HELD, "asked with a database connection held"
 
 
 @dataclass
@@ -128,3 +161,12 @@ async def signed_in(
         )
         assert response.status_code == 200, response.text
         yield client
+
+
+# External services settings: Last.fm for everything it can provide.
+ALL_LASTFM = {
+    "biographySource": "lastfm",
+    "similarSource": "lastfm",
+    "topSongsSource": "lastfm",
+    "albumNotesSource": "lastfm",
+}

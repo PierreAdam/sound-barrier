@@ -73,7 +73,7 @@ export function NewReleasesTab() {
     return (
       <div className="empty-state">
         <p className="text-muted">
-          MusicBrainz lookups are turned off: turn them on in{" "}
+          New releases are turned off: turn them on in{" "}
           <Link className="link" to={settingsUrl("external")}>
             Settings → External services
           </Link>

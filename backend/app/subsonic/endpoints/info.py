@@ -1,5 +1,5 @@
 """Information from external services: getArtistInfo(2), getAlbumInfo(2), getTopSongs,
-getSimilarSongs(2) (Last.fm; similar songs are songs of the library).
+getSimilarSongs(2) (Wikipedia, ListenBrainz, Last.fm; similar songs are songs of the library).
 
 The v1 endpoints are for folder-browsing clients (getIndexes, getMusicDirectory): their
 ids may be folders, mapped here to the artist or album they hold.
@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from app.core.config import Settings
 from app.core.text import normalize
+from app.external import wikipedia
 from app.models import Album, Artist, Directory, Song
 from app.services import album_info, artist_info, browsing, folders, similar_songs
 from app.services.artist_info import ArtistDetails
@@ -67,6 +68,15 @@ async def _artist(ctx: SubsonicContext, *, folders_too: bool) -> Artist:
     return artist
 
 
+def _biography(details: ArtistDetails) -> str | None:
+    """The apps only show the text: Wikipedia's license asks to credit it there (Last.fm has
+    its own field, `lastFmUrl`)."""
+    found = details.biography
+    if found.source == "wikipedia":
+        return f"{found.text}\n\nFrom Wikipedia ({wikipedia.LICENSE}): {found.url}"
+    return found.text or found.summary
+
+
 @registry.endpoint("getArtistInfo2")
 async def get_artist_info2(ctx: SubsonicContext) -> Payload:
     artist = await _artist(ctx, folders_too=False)
@@ -85,7 +95,7 @@ async def get_artist_info2(ctx: SubsonicContext) -> Payload:
             similar.append(mappers.artist(found[0]))
     return {
         "artistInfo2": schemas.ArtistInfo2(
-            biography=details.biography or details.summary,
+            biography=_biography(details),
             music_brainz_id=artist.mbz_artist_id,
             last_fm_url=details.lastfm_url,
             similar_artist=similar,
@@ -115,7 +125,7 @@ async def get_artist_info(ctx: SubsonicContext) -> Payload:
             similar.append(schemas.Artist(id=NOT_PRESENT_ID, name=entry.name))
     return {
         "artistInfo": schemas.ArtistInfo(
-            biography=details.biography or details.summary,
+            biography=_biography(details),
             music_brainz_id=artist.mbz_artist_id,
             last_fm_url=details.lastfm_url,
             similar_artist=similar,

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
-from sqlalchemy import ColumnElement, select
+from sqlalchemy import ColumnElement, delete, func, literal, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -92,6 +92,37 @@ async def set_rating(session: AsyncSession, user: AppUser, item_id: uuid.UUID, r
         raise UnknownItemError(str(item_id))
     await _upsert(session, target[0], user, target[1], rating=rating or None)
     await session.flush()
+
+
+async def move_album(session: AsyncSession, old: uuid.UUID, new: uuid.UUID) -> None:
+    """Every user's star, rating and plays of an album go to the one that replaces it.
+    What a user already set on the new one is kept; the plays add up."""
+    model = AlbumAnnotation
+    moved = insert(model).from_select(
+        ["user_id", "item_id", "starred_at", "rating", "play_count", "last_played_at"],
+        select(
+            model.user_id,
+            literal(new),
+            model.starred_at,
+            model.rating,
+            model.play_count,
+            model.last_played_at,
+        ).where(model.item_id == old),
+    )
+    await session.execute(
+        moved.on_conflict_do_update(
+            index_elements=[model.user_id, model.item_id],
+            set_={
+                "starred_at": func.coalesce(model.starred_at, moved.excluded.starred_at),
+                "rating": func.coalesce(model.rating, moved.excluded.rating),
+                "play_count": model.play_count + moved.excluded.play_count,
+                "last_played_at": func.greatest(
+                    model.last_played_at, moved.excluded.last_played_at
+                ),
+            },
+        )
+    )
+    await session.execute(delete(model).where(model.item_id == old))
 
 
 @dataclass

@@ -129,3 +129,13 @@ def test_access_log_redacts_credentials() -> None:
     path = "/rest/stream?u=admin&t=26719a1196d2a940705a59634eb18eab&s=c19b2d&id=42&p=enc:73"
     assert redact_query(path) == "/rest/stream?u=admin&t=***&s=***&id=42&p=***"
     assert redact_query("/rest/ping?apiKey=secret&f=json") == "/rest/ping?apiKey=***&f=json"
+
+
+def test_xml_without_the_characters_it_forbids() -> None:
+    lyrics = _Lyrics(display_artist="A\x00B\x1f", line=[_Line(start=0, value="one\x0b\ttwo")])
+    root = ElementTree.fromstring(to_xml(build_body({"lyrics": lyrics})))
+    found = root.find(f"{NS}lyrics")
+    assert found is not None
+    assert found.get("displayArtist") == "AB"
+    line = found.find(f"{NS}line")
+    assert line is not None and line.text == "one\ttwo"

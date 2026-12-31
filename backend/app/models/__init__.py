@@ -15,6 +15,7 @@ from app.models.library import (
     SongArtist,
     SongGenre,
 )
+from app.models.listens import ListenBrainzAccount, PendingListen
 from app.models.system import Scan, ServerSetting
 from app.models.transcripts import Transcript, WorkerToken
 from app.models.userdata import (
@@ -55,9 +56,11 @@ __all__ = [
     "Genre",
     "ImportJob",
     "ImportTask",
+    "ListenBrainzAccount",
     "Lyrics",
     "MusicFolder",
     "NowPlaying",
+    "PendingListen",
     "PlayHistory",
     "PlayQueue",
     "PlayQueueEntry",

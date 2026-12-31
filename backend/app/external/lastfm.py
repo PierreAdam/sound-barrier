@@ -1,5 +1,8 @@
 """Last.fm web API: artist biographies, similar artists, top tracks and album notes.
 
+Since December 2026 every method used here needs a Pro subscription on the account that
+owns the API key (`ProRequiredError` without it).
+
 Last.fm's user-contributed texts are licensed CC BY-SA: whatever shows them must credit
 Last.fm and link to the artist's Last.fm page.
 """
@@ -15,6 +18,7 @@ from app.external import ExternalServiceError
 
 API_URL = "https://ws.audioscrobbler.com/2.0/"
 INVALID_KEY = (10, 26)  # invalid API key, suspended API key
+PRO_REQUIRED = 33
 NOT_FOUND = 6
 
 _LINK = re.compile(r"<a\s[^>]*>.*?</a>", re.IGNORECASE | re.DOTALL)
@@ -58,6 +62,10 @@ class InvalidApiKeyError(ExternalServiceError):
     pass
 
 
+class ProRequiredError(ExternalServiceError):
+    """The account that owns the key has no Last.fm Pro subscription."""
+
+
 def plain_text(value: str | None) -> str:
     """Last.fm bios are HTML ending with a "Read more on Last.fm" link: plain text."""
     if not value:
@@ -82,6 +90,8 @@ class LastFm:
         code = data.get("error")
         if code in INVALID_KEY:
             raise InvalidApiKeyError("The Last.fm API key is invalid")
+        if code == PRO_REQUIRED:
+            raise ProRequiredError("This API key needs a Last.fm Pro subscription")
         if code == NOT_FOUND:
             return None
         if code is not None:
@@ -154,7 +164,8 @@ class LastFm:
         )
 
     async def check_key(self) -> None:
-        """InvalidApiKeyError if Last.fm refuses the key."""
+        """InvalidApiKeyError if Last.fm refuses the key, ProRequiredError if its owner has
+        no Pro subscription."""
         await self._call("artist.getInfo", artist="Radiohead")
 
 

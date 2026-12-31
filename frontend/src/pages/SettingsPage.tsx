@@ -38,18 +38,20 @@ export function SettingsPage() {
           </button>
         ))}
       </nav>
-      {tab === "library" && (
-        <>
-          <LibrarySection />
-          <SpokenSection />
-          <ScheduleSection />
-        </>
-      )}
-      {tab === "import" && <ImportSection />}
-      {tab === "external" && <ExternalSection />}
-      {tab === "album-search" && <PluginsSection />}
-      {tab === "transcripts" && <TranscriptsSection />}
-      {tab === "users" && <UsersSection />}
+      <div className="settings-grid">
+        {tab === "library" && (
+          <>
+            <LibrarySection />
+            <ScheduleSection />
+            <SpokenSection />
+          </>
+        )}
+        {tab === "import" && <ImportSection />}
+        {tab === "external" && <ExternalSection />}
+        {tab === "album-search" && <PluginsSection />}
+        {tab === "transcripts" && <TranscriptsSection />}
+        {tab === "users" && <UsersSection />}
+      </div>
     </div>
   );
 }

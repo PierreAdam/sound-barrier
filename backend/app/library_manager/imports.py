@@ -375,7 +375,7 @@ class ImportManager:
                 searches.append(
                     ("Audible", books.audible(http, title, author, services.audible_region))
                 )
-            if services.musicbrainz:
+            if services.musicbrainz_books:
                 searches.append(
                     ("MusicBrainz", books.musicbrainz_audiobooks(http, title, author, files))
                 )

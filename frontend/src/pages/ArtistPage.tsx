@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { api, type ArtistInfo, type TrackAlbum } from "../api/native";
 import { useSubsonic } from "../api/useSubsonic";
@@ -9,12 +9,11 @@ import { CoverArt } from "../components/CoverArt";
 import { AddIcon, DiscIcon, PlayIcon, PlayNextIcon, RefreshIcon, TrashIcon } from "../components/Icons";
 import { plural } from "../format";
 import { songToTrack, usePlayer, type Track } from "../player/PlayerContext";
-import { AboutPanel, LastFmLink } from "./artist/AboutPanel";
+import { AboutPanel, CreditLink, creditName } from "./artist/AboutPanel";
 import { MissingAlbums, type SongFilter } from "./artist/MissingAlbums";
 import { TopSongs } from "./artist/TopSongs";
 import { usePreviews } from "./artist/usePreviews";
 import { AlbumsDelete } from "./manage/DeleteTab";
-import { settingsUrl } from "./settings/tabs";
 
 /**
  * Artist view: header, actions, albums (or the missing ones, from MusicBrainz; or, for
@@ -249,49 +248,31 @@ function ArtistDetails({
     </figure>
   );
 
-  if (!info.lastfmConfigured) {
-    if (!admin && !picture) return null;
-    return (
-      <section className={`panel${picture ? "" : " panel--placeholder"}`}>
-        <div className="panel__header">
-          <h2 className="panel__title">About {name}</h2>
-          {refreshButton}
-        </div>
-        <div className="about-body">
-          <div className="about-body__text">
-            {admin && (
-              <p className="text-muted">
-                Add a Last.fm API key in <Link className="link" to={settingsUrl("external")}>Settings → External services</Link> to
-                show biographies, similar artists and top songs.
-              </p>
-            )}
-          </div>
-          {picture}
-        </div>
-      </section>
-    );
-  }
+  const empty = !info.biographySource && !info.similar.length && !picture;
+  if (empty && !admin) return null;
 
   return (
     <>
       <AboutPanel
         name={name}
-        summary={info.summary}
-        biography={info.biography}
+        about={info}
         similar={info.similar}
-        lastfmUrl={info.lastfmUrl}
+        similarCredit={info.similarCredit}
         picture={picture}
         actions={refreshButton}
+        hint={admin && "Wikipedia may have no article about them; otherwise, check their MusicBrainz artist in Missing albums."}
         footer={admin && info.error && <p className="text-error">Last fetch: {info.error}</p>}
       />
 
-      <LibraryTopSongs artistId={artistId} name={name} info={info} onShowAlbums={onShowAlbums} />
+      {info.topTracks.length > 0 && (
+        <LibraryTopSongs artistId={artistId} name={name} info={info} onShowAlbums={onShowAlbums} />
+      )}
     </>
   );
 }
 
 /**
- * The artist's top songs in the library; "Show all" (for this visit only) shows Last.fm's
+ * The artist's top songs in the library; "Show all" (for this visit only) shows the
  * top 10 instead, the songs the library does not have with a preview and their albums.
  */
 function LibraryTopSongs({
@@ -352,8 +333,8 @@ function LibraryTopSongs({
               showAll
                 ? "Only the songs of your library"
                 : nothingMore
-                  ? "Nothing more to discover here: you have all of Last.fm's top 10"
-                  : "Last.fm's top 10, with the songs you do not have (previews)"
+                  ? "Nothing more to discover here: you have all of their top 10"
+                  : "Their top 10, with the songs you do not have (previews)"
             }
             onClick={() => {
               if (!nothingMore || showAll) setShowAll((value) => !value);
@@ -366,6 +347,7 @@ function LibraryTopSongs({
       {rows.length ? (
         <TopSongs
           rows={rows}
+          source={creditName(info.topTracksCredit)}
           albums={albumsError ? new Map() : albums}
           previews={previews}
           onShowAlbums={onShowAlbums}
@@ -377,7 +359,7 @@ function LibraryTopSongs({
       {previews.error && <p className="text-error">{previews.error}</p>}
       {albumsError && <p className="text-error">Albums: {albumsError}</p>}
       <p className="credit">
-        Popularity (listeners) from <LastFmLink url={info.lastfmUrl} />
+        Popularity (listeners) from {info.topTracksCredit && <CreditLink credit={info.topTracksCredit} />}
         {showAll ? " · albums from MusicBrainz · 30-second previews from Deezer." : " (songs of your library only)."}
       </p>
     </section>

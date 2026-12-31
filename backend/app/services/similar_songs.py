@@ -1,6 +1,6 @@
 """Similar songs ("instant mix", getSimilarSongs2): songs of the artist mixed with songs of
-its similar artists (Last.fm, only those of the library). Without similar artists: songs
-of the artist's main genre."""
+its similar artists (ListenBrainz or Last.fm, only those of the library). Without similar
+artists: songs of the artist's main genre."""
 
 import random
 import uuid

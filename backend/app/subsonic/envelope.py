@@ -19,6 +19,7 @@ from pydantic import BaseModel
 from starlette.responses import Response
 
 from app import __version__
+from app.core.text import without_control
 from app.subsonic.errors import SubsonicError
 
 API_VERSION = "1.16.1"
@@ -65,7 +66,8 @@ def build_body(payload: Payload, *, status: str = "ok") -> dict[str, Any]:
 def _xml_scalar(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
-    return str(value)
+    # One forbidden character would make the whole answer unreadable.
+    return without_control(str(value))
 
 
 def _fill_element(element: Element, data: Mapping[str, Any]) -> None:

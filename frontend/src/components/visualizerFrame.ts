@@ -19,7 +19,8 @@ export interface Frame {
   elapsed: number; // milliseconds since the previous frame
 }
 
-export type Renderer = (frame: Frame) => void;
+/** Draws a frame. `dispose`: gives back what it holds on the GPU, when the visualizer closes. */
+export type Renderer = ((frame: Frame) => void) & { dispose?: () => void };
 
 /**
  * The loudest bin of band `i` of `n`, 0..1: low frequencies spread out (`power` 2: a

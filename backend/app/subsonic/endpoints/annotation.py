@@ -7,6 +7,7 @@ from app.core.text import normalize
 from app.services import annotations, browsing, folders, plays
 from app.services.annotations import Kind, UnknownItemError
 from app.services.browsing import FolderNotAccessibleError
+from app.services.listens import ListenReporter
 from app.subsonic import mappers, schemas
 from app.subsonic.envelope import Payload
 from app.subsonic.errors import ErrorCode, SubsonicError
@@ -29,7 +30,7 @@ async def scrobble(ctx: SubsonicContext) -> Payload:
     if not ids:
         raise SubsonicError.missing("id")
     song_ids = [song_id for song_id in map(browsing.parse_id, ids) if song_id is not None]
-    handled = await plays.scrobble(
+    done = await plays.scrobble(
         ctx.session,
         ctx.user,
         song_ids,
@@ -37,8 +38,14 @@ async def scrobble(ctx: SubsonicContext) -> Payload:
         submission=ctx.params.get_bool("submission", default=True),
         client=ctx.client,
     )
-    if not handled:
+    if not done.handled:
         raise SubsonicError.not_found("Song")
+    reporter: ListenReporter = ctx.request.app.state.listen_reporter
+    if done.to_report:
+        await ctx.session.commit()  # the reporter reads them from the database
+        reporter.wake()
+    if done.playing is not None:
+        reporter.announce(ctx.user.id, done.playing)
     return {}
 
 

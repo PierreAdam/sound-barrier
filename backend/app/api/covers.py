@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlalchemy import select
 
 from app.api.deps import AdminCaller, ApiModel, DbSession, cipher
+from app.core.db import release
 from app.external import ExternalServiceError
 from app.external import covers as sources
 from app.library_manager import covers
@@ -57,14 +58,17 @@ async def search_covers(
     context = sources.CoverContext(
         release_group_id=album.mbz_release_group_id,
         keys=artist_info.api_keys(settings, cipher(request)),
+        sources=settings.cover_sources,
     )
+    providers = [p for p in sources.COVER_PROVIDERS.values() if context.uses(p.id)]
     results: list[CoverResultOut] = []
     errors: list[str] = []
+    await release(session)
     found = await asyncio.gather(
-        *(provider.search(http, query, context) for provider in sources.COVER_PROVIDERS.values()),
+        *(provider.search(http, query, context) for provider in providers),
         return_exceptions=True,
     )
-    for provider, outcome in zip(sources.COVER_PROVIDERS.values(), found, strict=True):
+    for provider, outcome in zip(providers, found, strict=True):
         if isinstance(outcome, BaseException):
             if not isinstance(outcome, ExternalServiceError):
                 raise outcome
@@ -128,6 +132,7 @@ async def set_cover(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This album has no file")
     folder_id, root = rows[0][1], Path(rows[0][2])
     folders = sorted({(root / path).parent for path, fid, _ in rows if fid == folder_id})
+    await release(session)
     try:
         data, _content_type = await sources.download(request.app.state.http, body.image_url)
         written = await asyncio.to_thread(covers.write_cover, folders, root, data)

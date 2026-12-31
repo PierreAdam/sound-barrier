@@ -17,7 +17,7 @@ from app.models import Artist, ArtistInfo, ServerSetting
 from app.scanner.scanner import run_scan
 from app.services import server_settings
 from tests.audio import COVER_JPG, album_tracks
-from tests.integration.conftest import SubsonicUser, signed_in
+from tests.integration.conftest import SubsonicUser, fake_web, signed_in
 
 pytestmark = pytest.mark.integration
 
@@ -145,7 +145,7 @@ async def services(
     monkeypatch.setattr(musicbrainz.LIMITER, "interval", 0)
     fake = FakeServices()
     real = app.state.http
-    app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(fake.handle))
+    app.state.http = fake_web(app, fake.handle)
     yield fake
     await app.state.http.aclose()
     app.state.http = real

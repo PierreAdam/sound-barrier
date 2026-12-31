@@ -412,73 +412,110 @@ const playerQuery = (playerId: string | null) => (playerId ? `?player=${encodeUR
 
 export interface ExternalSettings {
   lastfmKeySet: boolean; // the keys themselves are never sent back
+  lastfmProRequired: boolean; // Last.fm refuses the key: its owner has no Pro subscription
   fanartKeySet: boolean;
-  pictureSource: string; // "none" or a provider id
-  pictureSources: { id: string; label: string; needsKey: string | null }[];
-  musicbrainz: boolean; // discographies ("Missing albums" on artist pages)
+  listenbrainzTokenSet: boolean;
+  // The provider of each feature: its id, or "none".
+  biographySource: string;
+  pictureSource: string;
+  similarSource: string;
+  topSongsSource: string;
+  albumNotesSource: string;
+  coverSources: string[]; // searched together
+  musicbrainz: boolean; // discographies ("Missing albums" on artist pages, new releases)
   lrclib: boolean; // song lyrics from lrclib.net
   // Audiobook / podcast import review lookups.
   audible: boolean;
   audibleRegion: string;
   audibleRegions: string[];
   openLibrary: boolean;
+  musicbrainzBooks: boolean;
   itunes: boolean;
   dashcast: boolean; // without it: that screen through DashCast (a third party's receiver)
 }
 
-/** A key: undefined keeps it, "" removes it, else the new key (checked by the server). */
+/** What to change. A key: "" removes it, else the new key (checked by the server). */
 export interface ExternalSettingsUpdate {
   lastfmKey?: string;
   fanartKey?: string;
+  listenbrainzToken?: string;
+  biographySource?: string;
   pictureSource?: string;
+  similarSource?: string;
+  topSongsSource?: string;
+  albumNotesSource?: string;
+  coverSources?: string[];
   musicbrainz?: boolean;
   lrclib?: boolean;
   audible?: boolean;
   audibleRegion?: string;
   openLibrary?: boolean;
+  musicbrainzBooks?: boolean;
   itunes?: boolean;
   dashcast?: boolean;
 }
 
-/** One of Last.fm's top songs of an artist, with the library's song when owned. */
+/** The user's own ListenBrainz account, to report their listens. */
+export interface ListenBrainz {
+  username: string | null; // on ListenBrainz; null: not connected (the token is never sent back)
+  report: boolean;
+  pending: number; // listens not sent yet
+  error: string | null; // why nothing is sent (the token was revoked)
+}
+
+/** One of an artist's top songs, with the library's song when owned. */
 export interface TopTrack {
   title: string;
   listeners: number;
   song: Child | null;
 }
 
-/** A similar artist (Last.fm): `id` when in the library, else its own page by name / mbid. */
+/** Where similar artists or top songs come from, and the artist's page there. */
+export interface Credit {
+  source: "listenbrainz" | "lastfm";
+  url: string | null;
+}
+
+/** A similar artist: `id` when in the library, else its own page by name / mbid. */
 export interface SimilarArtist {
   name: string;
   id: string | null;
   mbid: string | null; // MusicBrainz id
 }
 
-export interface ArtistInfo {
-  lastfmConfigured: boolean;
-  lastfmUrl: string | null;
+/** An artist's biography and the page to credit. */
+export interface Biography {
   summary: string | null;
   biography: string | null;
+  biographySource: "wikipedia" | "lastfm" | null; // null: no biography
+  biographyUrl: string | null;
+}
+
+export interface ArtistInfo extends Biography {
+  lastfmConfigured: boolean;
+  lastfmUrl: string | null;
   similar: SimilarArtist[];
+  similarCredit: Credit | null;
   topSongs: { song: Child; listeners: number }[]; // songs of the library, most popular first
-  topTracks: TopTrack[]; // Last.fm's top 10, owned or not ("Show all")
+  topTracks: TopTrack[]; // the top 10, owned or not ("Show all")
+  topTracksCredit: Credit | null; // also of `topSongs`
   picture: { source: string; pageUrl: string | null; coverArt: string } | null;
   error: string | null; // admins only
 }
 
 /** An artist outside the library (followed from "Similar artists"). */
-export interface ExternalArtist {
+export interface ExternalArtist extends Biography {
   libraryArtistId: string | null; // in the library after all: go to its page
   lastfmConfigured: boolean;
-  id: string | null; // for the requests below (null without Last.fm)
+  id: string | null; // for the requests below (null when in the library)
   name: string;
   lastfmUrl: string | null;
-  summary: string | null;
-  biography: string | null;
   listeners: number | null;
   tags: string[];
   similar: SimilarArtist[];
+  similarCredit: Credit | null;
   topTracks: { title: string; listeners: number; playcount: number }[]; // most popular first
+  topTracksCredit: Credit | null;
   picture: { source: string; pageUrl: string | null; url: string } | null;
   error: string | null; // admins only
 }
@@ -504,7 +541,7 @@ export interface ReleaseGroup {
 }
 
 export interface Discography {
-  enabled: boolean; // MusicBrainz lookups allowed in Settings
+  enabled: boolean; // discographies turned on in Settings
   artistMbid: string | null;
   mbidSource: "manual" | "tags" | "search" | null; // null: not linked to MusicBrainz
   fetchedAt: string | null;
@@ -532,7 +569,7 @@ export interface DiscographySync {
 }
 
 export interface NewReleases {
-  enabled: boolean; // MusicBrainz lookups allowed in Settings
+  enabled: boolean; // discographies turned on in Settings
   sync: DiscographySync;
   artists: number;
   stale: number; // artists whose discography must be fetched (again)
@@ -842,6 +879,11 @@ export const api = {
   setServerPlayer: (alwaysOn: boolean) => request<ServerPlayerInfo>("PUT", "/server-player", { alwaysOn }),
   stopServerPlayer: () => request<void>("DELETE", "/server-player"),
 
+  getListenBrainz: () => request<ListenBrainz>("GET", "/listenbrainz"),
+  /** A token is checked first; what is left out keeps its value. */
+  setListenBrainz: (update: { token?: string; report?: boolean }) =>
+    request<ListenBrainz>("PUT", "/listenbrainz", update),
+  disconnectListenBrainz: () => request<void>("DELETE", "/listenbrainz"),
   getExternalSettings: () => request<ExternalSettings>("GET", "/external/settings"),
   setExternalSettings: (settings: ExternalSettingsUpdate) =>
     request<ExternalSettings>("PUT", "/external/settings", settings),

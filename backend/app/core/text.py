@@ -5,6 +5,15 @@ import unicodedata
 IGNORED_ARTICLES = ("The", "El", "La", "Los", "Las", "Le", "Les")
 
 
+# Neither Postgres (NUL, lone surrogates) nor XML answers accept these. Tabs and line
+# breaks are fine.
+_FORBIDDEN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def without_control(value: str) -> str:
+    return _FORBIDDEN.sub("", value)
+
+
 def normalize(value: str) -> str:
     """Lowercase, accent-free, whitespace-collapsed form used for search and matching."""
     decomposed = unicodedata.normalize("NFKD", value)

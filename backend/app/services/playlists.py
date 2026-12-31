@@ -122,20 +122,26 @@ async def get(
 
 
 async def _write_songs(
-    session: AsyncSession, user: AppUser, playlist: Playlist, song_ids: list[uuid.UUID]
+    session: AsyncSession,
+    user: AppUser,
+    playlist: Playlist,
+    song_ids: list[uuid.UUID],
+    hidden: set[uuid.UUID] | None = None,
 ) -> None:
-    """Replaces the songs (unknown ids and songs the owner cannot see are left out)."""
+    """Replaces the songs (unknown ids and songs the owner cannot see are left out, except
+    `hidden`: songs already in the playlist that are not shown for now)."""
     if len(song_ids) > MAX_SONGS:
         raise ValueError(f"A playlist holds at most {MAX_SONGS} songs")
     known = await browsing.get_songs(session, user, song_ids)
-    kept = [song_id for song_id in song_ids if song_id in known]
+    kept = [song_id for song_id in song_ids if song_id in known or song_id in (hidden or ())]
     await session.execute(delete(PlaylistEntry).where(PlaylistEntry.playlist_id == playlist.id))
     session.add_all(
         PlaylistEntry(playlist_id=playlist.id, position=position, song_id=song_id)
         for position, song_id in enumerate(kept)
     )
-    playlist.song_count = len(kept)
-    playlist.duration_ms = sum(known[song_id].song.duration_ms for song_id in kept)
+    shown = [known[song_id].song for song_id in kept if song_id in known]
+    playlist.song_count = len(shown)
+    playlist.duration_ms = sum(song.duration_ms for song in shown)
     playlist.changed_at = datetime.now(UTC)
     await session.flush()
 
@@ -181,11 +187,22 @@ async def update(
     if public is not None:
         playlist.is_public = public
     if add or remove_indexes:
-        # Positions refer to the songs the client sees (present ones).
-        current = [s.song.id for s in (await get(session, user, playlist_id))[1]]
+        # Positions refer to the songs the client sees. The others (on a disk that is
+        # offline, in a folder this user cannot see) keep their place.
+        current = await _song_ids(session, playlist_id)
+        visible = await browsing.get_songs(session, user, current)
+        hidden = {song_id for song_id in current if song_id not in visible}
         doomed = set(remove_indexes or [])
-        songs = [song_id for index, song_id in enumerate(current) if index not in doomed]
-        await _write_songs(session, user, playlist, songs + (add or []))
+        songs: list[uuid.UUID] = []
+        index = 0
+        for song_id in current:
+            if song_id in hidden:
+                songs.append(song_id)
+                continue
+            if index not in doomed:
+                songs.append(song_id)
+            index += 1
+        await _write_songs(session, user, playlist, songs + (add or []), hidden)
     else:
         playlist.changed_at = datetime.now(UTC)
         await session.flush()

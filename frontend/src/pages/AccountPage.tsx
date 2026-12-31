@@ -3,6 +3,7 @@ import { useLocation } from "react-router-dom";
 
 import { useSession } from "../auth/AuthContext";
 import { AppearanceSection } from "./account/AppearanceSection";
+import { ListenBrainzSection } from "./account/ListenBrainzSection";
 import { PasswordSection } from "./account/PasswordSection";
 import { PlayerSection } from "./account/PlayerSection";
 import { PlayersSection } from "./account/PlayersSection";
@@ -24,10 +25,13 @@ export function AccountPage() {
         <span className="text-muted">{user.username}</span>
         {user.adminRole && <span className="badge">admin</span>}
       </div>
-      <AppearanceSection />
-      <PlayerSection />
-      <PlayersSection />
-      <PasswordSection />
+      <div className="settings-grid">
+        <AppearanceSection />
+        <PlayerSection />
+        <PlayersSection />
+        <ListenBrainzSection />
+        <PasswordSection />
+      </div>
     </div>
   );
 }

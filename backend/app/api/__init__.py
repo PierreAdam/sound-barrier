@@ -12,6 +12,7 @@ from app.api import (
     external,
     external_artists,
     library,
+    listens,
     lyrics,
     manage,
     new_releases,
@@ -33,6 +34,7 @@ def build_router() -> APIRouter:
     router.include_router(auth.router)
     router.include_router(bookmarks.router)
     router.include_router(library.router)
+    router.include_router(listens.router)
     router.include_router(lyrics.router)
     router.include_router(manage.router)
     router.include_router(new_releases.router)

@@ -17,7 +17,7 @@ from app.models import Artist, ArtistInfo, ExternalArtist, ServerSetting
 from app.scanner.scanner import run_scan
 from app.services import server_settings
 from tests.audio import COVER_JPG, album_tracks, make_track
-from tests.integration.conftest import SubsonicUser, signed_in
+from tests.integration.conftest import ALL_LASTFM, SubsonicUser, fake_web, signed_in
 
 pytestmark = pytest.mark.integration
 
@@ -155,7 +155,7 @@ async def services(
     monkeypatch.setattr(musicbrainz.LIMITER, "interval", 0)
     fake = FakeServices()
     real = app.state.http
-    app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(fake.handle))
+    app.state.http = fake_web(app, fake.handle)
     yield fake
     await app.state.http.aclose()
     app.state.http = real
@@ -179,7 +179,7 @@ async def massive_attack(db: Database, library: Path) -> str:
 async def _with_lastfm(app: FastAPI, admin: SubsonicUser) -> None:
     async with signed_in(app, admin) as web:
         assert (
-            await web.put("/api/external/settings", json={"lastfmKey": LASTFM_KEY})
+            await web.put("/api/external/settings", json=ALL_LASTFM | {"lastfmKey": LASTFM_KEY})
         ).status_code == 200
 
 
@@ -191,10 +191,11 @@ async def test_profile(
     massive_attack: str,
 ) -> None:
     async with signed_in(app, user) as web:
-        # Without a Last.fm key there is nothing to show.
+        # Without a Last.fm key: no top songs nor similar artists, but a picture.
         found = (await web.get("/api/external-artists", params={"name": "Portishead"})).json()
-        assert (found["lastfmConfigured"], found["id"]) == (False, None)
-        assert services.requests == []
+        assert (found["lastfmConfigured"], found["topTracks"]) == (False, [])
+        assert (found["biography"], found["picture"]["source"]) == (None, "Deezer")
+        assert services.count("ws.audioscrobbler.com") == 0
 
     await _with_lastfm(app, admin)
     async with signed_in(app, user) as web:

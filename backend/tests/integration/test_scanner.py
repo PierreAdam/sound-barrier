@@ -5,11 +5,24 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select, text
+from mutagen.id3 import ID3, TALB, TRCK, TXXX
+from sqlalchemy import func, select, text, update
 
 from app.core.db import Database
-from app.models import Album, Artist, Artwork, Directory, Genre, MusicFolder, Scan, Song
+from app.models import (
+    Album,
+    AlbumAnnotation,
+    AppUser,
+    Artist,
+    Artwork,
+    Directory,
+    Genre,
+    MusicFolder,
+    Scan,
+    Song,
+)
 from app.scanner.scanner import SCAN_LOCK_KEY, ScanAlreadyRunningError, run_scan
+from app.scanner.tags import AudioFile, read_audio_file
 from tests.audio import COVER_JPG, album_tracks, make_track
 from tests.integration.conftest import SubsonicUser
 
@@ -265,3 +278,117 @@ async def test_targeted_scan_of_a_removed_folder(db: Database, library: Path) ->
     gone = await rows(db, Directory, Directory.missing_since.is_not(None))
     assert sorted(d.path for d in gone) == ["Band", "Band/Album"]
     assert (await one(db, Artist, Artist.name == "Band")).missing_since is not None
+
+
+async def test_bad_files_do_not_stop_the_scan(
+    db: Database, library: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    good, dated, refused = album_tracks(library, "Band", "Album", 3, genre="Metal")
+    dated_tags = ID3(dated)
+    dated_tags.setall("TRCK", [TRCK(encoding=3, text="20190512")])
+    dated_tags.save(dated)
+
+    def read(path: Path) -> AudioFile | None:
+        """The first file (its artist, album and genre are new) is refused by the database."""
+        audio = read_audio_file(path)
+        if audio is not None and path == good:
+            audio.tags.genres = ["Metal", "\0"]
+        return audio
+
+    with monkeypatch.context() as patched:
+        patched.setattr("app.scanner.scanner.read_audio_file", read)
+        await run_scan(db)
+    scan = await last_scan(db)
+    assert (scan.status, scan.added) == ("done", 2)
+    assert {s.track_number for s in await rows(db, Song)} == {None, 3}
+    assert refused.exists()
+
+    await run_scan(db)  # tried again
+    assert (await last_scan(db)).added == 1
+    album = await one(db, Album)
+    assert album.song_count == 3
+
+    # A song already known stays in the library when its new version cannot be stored.
+    touch_later(good)
+    with monkeypatch.context() as patched:
+        patched.setattr("app.scanner.scanner.read_audio_file", read)
+        await run_scan(db)
+    scan = await last_scan(db)
+    assert (scan.status, scan.updated, scan.removed) == ("done", 0, 0)
+
+
+async def _annotations(db: Database) -> dict[str, tuple[bool, int | None, int]]:
+    """Album name -> starred, rating, plays."""
+    async with db.session() as session:
+        found = await session.execute(
+            select(Album.name, AlbumAnnotation).join(Album, Album.id == AlbumAnnotation.item_id)
+        )
+        return {name: (a.starred_at is not None, a.rating, a.play_count) for name, a in found}
+
+
+def _rename_album(paths: list[Path], name: str, mbz_id: str | None = None) -> None:
+    for path in paths:
+        tags = ID3(path)
+        tags.setall("TALB", [TALB(encoding=3, text=name)])
+        if mbz_id:
+            tags.add(TXXX(encoding=3, desc="MusicBrainz Album Id", text=mbz_id))
+        tags.save(path)
+        touch_later(path)
+
+
+async def test_renamed_album_keeps_its_annotations(
+    db: Database, library: Path, client: AsyncClient, user: SubsonicUser
+) -> None:
+    tracks = album_tracks(library, "Band", "Album", 3)
+    await run_scan(db)
+    album = await one(db, Album)
+    for method, params in (
+        ("star", {"albumId": str(album.id)}),
+        ("setRating", {"id": str(album.id), "rating": "5"}),
+    ):
+        response = await client.get(f"/rest/{method}", params=user.params(**params))
+        assert response.json()["subsonic-response"]["status"] == "ok"
+    async with db.session() as session:
+        await session.execute(update(AlbumAnnotation).values(play_count=4))
+        await session.commit()
+
+    # Tags edited one file at a time: the album is still there until its last song leaves.
+    _rename_album(tracks[:1], "Album (fixed)")
+    await run_scan(db)
+    assert await _annotations(db) == {"Album": (True, 5, 4)}
+    _rename_album(tracks[1:], "Album (fixed)")
+    await run_scan(db)
+    assert await _annotations(db) == {"Album (fixed)": (True, 5, 4)}
+
+    # MusicBrainz ids added: same name, but another identity.
+    _rename_album(tracks, "Album (fixed)", "11111111-1111-4111-8111-111111111111")
+    await run_scan(db)
+    assert await _annotations(db) == {"Album (fixed)": (True, 5, 4)}
+    present = await one(db, Album, Album.missing_since.is_(None))
+    assert present.mbz_album_id is not None
+    async with db.session() as session:
+        assert await session.scalar(select(AlbumAnnotation.item_id)) == present.id
+
+
+async def test_album_merged_into_another_annotated_one(
+    db: Database, library: Path, user: SubsonicUser
+) -> None:
+    first = album_tracks(library, "Band", "Album CD1", 1)
+    album_tracks(library, "Band", "Album", 2)
+    await run_scan(db)
+    old = await one(db, Album, Album.name == "Album CD1")
+    new = await one(db, Album, Album.name == "Album")
+    async with db.session() as session:
+        user_id = await session.scalar(select(AppUser.id).where(AppUser.username == user.username))
+        session.add_all(
+            [
+                AlbumAnnotation(
+                    user_id=user_id, item_id=old.id, starred_at=func.now(), rating=2, play_count=3
+                ),
+                AlbumAnnotation(user_id=user_id, item_id=new.id, rating=4, play_count=1),
+            ]
+        )
+        await session.commit()
+    _rename_album(first, "Album")
+    await run_scan(db)
+    assert await _annotations(db) == {"Album": (True, 4, 4)}  # its own rating is kept

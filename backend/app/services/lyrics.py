@@ -21,6 +21,8 @@ from typing import Any
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db import release
+from app.core.files import write_atomic
 from app.external import ExternalServiceError, lrclib
 from app.models import Album, MusicFolder, Song
 from app.scanner.tags import read_audio_file
@@ -175,11 +177,8 @@ def _read_cache(path: Path) -> tuple[bool, SongLyrics | None]:
 
 
 def _write_cache(path: Path, lyrics: SongLyrics | None) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
     content = {"at": datetime.now(UTC).isoformat(), "lyrics": asdict(lyrics) if lyrics else None}
-    temporary.write_text(json.dumps(content), "utf-8")
-    temporary.replace(path)
+    write_atomic(path, json.dumps(content).encode())
 
 
 async def _online(
@@ -233,6 +232,7 @@ async def get(
         return best
     settings = await server_settings.get_external_services(session)
     if settings.lrclib and folder.kind == music_folders.MUSIC:
+        await release(session)
         try:
             online = await _online(song, album, http, data_dir / "lyrics" / f"{song.id}.json")
         except LyricsUnavailableError:

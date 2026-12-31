@@ -26,6 +26,23 @@ review, helped by Audible, MusicBrainz, Open Library and iTunes.
 | ![Review of an import in Library Management](docs/screenshots/review.png) | ![The player with the queue open](docs/screenshots/player.png) |
 | **Import review**: MusicBrainz candidates with track-by-track differences | **Player**: the queue panel, with crossfade, shuffle and repeat |
 
+## What's new in 2.1
+
+- **Online information, your choice of provider**: Settings → External services has one
+  provider per feature. Biographies come from Wikipedia, similar artists and top songs from
+  ListenBrainz (free token). Last.fm is now optional: since December 2026 its API needs a
+  paid Pro subscription.
+- **Your listens on ListenBrainz**: each user can connect their own account (My account).
+- **Discovery**: a page for similar artists outside the library, and "Show all" in Top songs,
+  with 30-second previews and the albums each song is on.
+- **Full-screen visualizer** with nine styles, from classic bars to a lava lamp, a storm and
+  a rainy street at night; the scenes follow the music's intensity.
+- **Server player**: stream quality and buffer options, titles for radio apps, and a Now
+  playing page to show on a screen or embed in a web page.
+- **Sturdier**: a damaged file no longer stops a scan or the playback, a failed import leaves
+  nothing half done, albums keep their stars and play counts when renamed, and signing out
+  ends remote control at once.
+
 ## What's new in 2.0
 
 - **Players and remote control**: a queue per device, and any tab, computer or phone can
@@ -52,8 +69,16 @@ review, helped by Audible, MusicBrainz, Open Library and iTunes.
 - Browsing by artist / album (ID3) and by folder, album lists, search, random songs,
   genres, stars and ratings, scrobbling, now playing, playlists, the apps' play queue,
   users and roles.
-- Artist and album information, top songs and similar songs ("instant mix") from Last.fm;
-  artist pictures from Deezer or fanart.tv.
+- A provider of your choice for each kind of online information (Settings → External
+  services), or none.
+- Artist biographies from Wikipedia, artist pictures from Deezer or fanart.tv; similar songs
+  ("instant mix").
+- Optional, with a free [ListenBrainz](https://listenbrainz.org) token: similar artists and
+  top songs.
+- Optional, with a Last.fm API key (since December 2026 Last.fm requires a paid Pro
+  subscription for it): album notes, and its own biographies, similar artists and top songs.
+- Optional, per user: what you listen to is reported to your
+  ListenBrainz account (My account), from the web UI and the apps.
 - Lyrics: `.lrc` files, the files' tags, then [LRCLIB](https://lrclib.net) (cached).
 - Podcasts and audiobooks through the podcast API (`getPodcasts`, `getNewestPodcasts`,
   `getPodcastEpisode`) and bookmarks, so the apps resume where you stopped.
@@ -78,11 +103,16 @@ review, helped by Audible, MusicBrainz, Open Library and iTunes.
   through DashCast (a published receiver), mirrored privately by Chrome from your computer,
   or through a Cast receiver you register yourself (Settings → External services). Controlled
   like any other player, from any of your devices; it can keep playing when nobody
-  listens, like a radio.
+  listens, like a radio. Its stream has quality and buffer options, and a Now playing page
+  of its own for a screen or a web page.
 - **Now playing**: big cover, synced lyrics following the song (smooth scrolling, optional
-  karaoke sweep, word by word when the lyrics have it) and a frequency visualizer.
+  karaoke sweep, word by word when the lyrics have it).
+- **Visualizer**: full screen, nine styles (bars, oscilloscope, spectrogram, lava lamp, storm,
+  rain street…); optional under the cover in the lyrics view.
 - Artist pages: "Play all", and the **missing albums** of the artist's MusicBrainz
   discography, with search links to find them (configurable, GET or POST).
+- Discovery: pages for similar artists outside the library, the artist's whole top 10 with
+  30-second previews (Deezer).
 - **Podcasts** and **Audiobooks** pages: continue listening, progress and resume; series
   in reading order; a book's description, narrator and series; chapters inside a file
   (M4B) listed and skippable; playback speed 1× to 2×, −15 s / +30 s and "Pause at end of
@@ -161,7 +191,7 @@ One image holds the backend, the web UI and ffmpeg; Postgres runs next to it.
 
 The image is published on Docker Hub:
 [`dontpanic57/sound-barrier`](https://hub.docker.com/r/dontpanic57/sound-barrier)
-(`latest`, or a version such as `2.0.0`; linux/amd64). No need to clone the repository:
+(`latest`, or a version such as `2.1.0`; linux/amd64). No need to clone the repository:
 
 ```bash
 mkdir sound-barrier && cd sound-barrier
@@ -172,7 +202,7 @@ docker compose up -d
 ```
 
 Updating: `docker compose pull && docker compose up -d` (migrations are applied on
-start). To stay on a version, set `SOUND_BARRIER_VERSION=2.0.0` in `.env`.
+start). To stay on a version, set `SOUND_BARRIER_VERSION=2.1.0` in `.env`.
 
 ### From the sources
 

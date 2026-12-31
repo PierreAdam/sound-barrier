@@ -14,7 +14,7 @@ import { Breadcrumb, type Crumb } from "../components/Breadcrumb";
 import { CoverArt } from "../components/CoverArt";
 import { PlayIcon } from "../components/Icons";
 import { formatDuration, formatTime, plural } from "../format";
-import { songToTrack, usePlayer } from "../player/PlayerContext";
+import { songToTrack, usePlayer, useResumeNotice } from "../player/PlayerContext";
 
 const TITLES: Record<SpokenKind, string> = { podcasts: "Podcasts", audiobooks: "Audiobooks" };
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -363,7 +363,8 @@ export function SpokenSeriesPage() {
 /** A podcast (episodes, newest first) or an audiobook (chapters, with the book's progress). */
 export function SpokenShowPage({ kind }: { kind: SpokenKind }) {
   const { id = "" } = useParams();
-  const { state } = usePlayer();
+  const { state, remote } = usePlayer();
+  const { forget } = useResumeNotice();
   const { user } = useSession();
   const playFrom = usePlayFrom();
   const [data, setData] = useState<SpokenShowData | null>(null);
@@ -401,7 +402,10 @@ export function SpokenShowPage({ kind }: { kind: SpokenKind }) {
     await api.forgetSpokenShow(show.id).catch(() => undefined);
     const cleared = episodes.map((e) => ({ ...e, bookmarkPosition: undefined }));
     setData({ ...data!, episodes: cleared });
-    playFrom(kind, cleared, 0);
+    // In a later file of it: that place would be saved again on leaving it.
+    const playing = remote ? null : state.current;
+    if (playing?.albumId === show.id && playing.id !== first?.id) forget();
+    playFrom(kind, cleared, 0, 0); // at 0, not where a bookmark says
   }
 
   return (

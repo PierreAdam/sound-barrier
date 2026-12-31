@@ -52,6 +52,16 @@ def directory_identity(path: Path, stat: os.stat_result) -> tuple[int, int] | st
     return os.path.normcase(os.path.realpath(path))
 
 
+def _storable(name: str) -> bool:
+    """Names that are not valid text (a Linux file name in another encoding) cannot be
+    stored in the database."""
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def walk(root: Path, start: str = "", *, recursive: bool = True) -> list[DirectoryEntry]:
     """Every directory under `root` (root included), parents before children.
 
@@ -80,6 +90,9 @@ def walk(root: Path, start: str = "", *, recursive: bool = True) -> list[Directo
         directories.append(directory)
         for entry in entries:
             if entry.name.startswith("."):
+                continue
+            if not _storable(entry.name):
+                logger.warning("Skipping %a: its name is not valid UTF-8", entry.path)
                 continue
             child_rel = f"{rel}/{entry.name}" if rel else entry.name
             try:

@@ -180,3 +180,33 @@ def test_series_of_an_audiobook() -> None:
         "9",
     )
     assert series_of({}) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("7", 7), ("20190512", None), ("-1", None), ("inf", None), ("nan", None), ("32767", 32767)],
+)
+def test_unbelievable_numbers_are_ignored(value: str, expected: int | None) -> None:
+    tags = build_track_tags(
+        {"tracknumber": [value], "discnumber": [value], "bpm": [value]}, has_picture=False
+    )
+    assert (tags.track_number, tags.disc_number, tags.bpm) == (expected, expected, expected)
+
+
+def test_text_the_database_refuses_is_cleaned(tmp_path: Path) -> None:
+    path = make_track(
+        tmp_path / "song", fmt="flac", title="Bad\x0bname", artist="One\0Two", comment="a\nb"
+    )
+    audio = read_audio_file(path)
+    assert audio is not None
+    assert audio.tags.title == "Badname"
+    assert audio.tags.artists == ["One", "Two"]  # NUL separates values
+    assert audio.tags.comment == "a\nb"
+
+
+def test_file_that_breaks_the_tag_reader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*_: object, **__: object) -> None:
+        raise KeyError("damaged")
+
+    monkeypatch.setattr("app.scanner.tags._raw_tags", broken)
+    assert read_audio_file(make_track(tmp_path / "song", title="x")) is None

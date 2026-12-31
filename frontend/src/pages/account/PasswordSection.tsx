@@ -33,24 +33,20 @@ export function PasswordSection() {
   return (
     <section className="settings-section">
       <h2 className="settings-section__title">Password</h2>
-      <form className="form-grid" onSubmit={onSubmit}>
-        <label className="field">
-          <span className="field__label">New password</span>
-          <SecretInput
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
+      <form className="setting-rows" onSubmit={onSubmit}>
+        <label className="setting-row">
+          <span className="setting-row__label">New password</span>
+          <span className="setting-row__field">
+            <SecretInput required value={password} onChange={(e) => setPassword(e.target.value)} />
+          </span>
         </label>
-        <label className="field">
-          <span className="field__label">Confirm new password</span>
-          <SecretInput
-            required
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-          />
+        <label className="setting-row">
+          <span className="setting-row__label">Confirm new password</span>
+          <span className="setting-row__field">
+            <SecretInput required value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+          </span>
         </label>
-        <div className="form-grid__actions">
+        <div className="setting-row setting-row--end">
           <button className="button button--primary" type="submit" disabled={saving || !password}>
             Change password
           </button>

@@ -20,12 +20,15 @@ import { remoteLink } from "../remote/link";
 import { type PlayerMode, playHere, usePlayerMode } from "../remote/mode";
 import { deviceName } from "../remote/protocol";
 import { RemoteController } from "../remote/RemoteController";
+import { disableRemoteTarget } from "../remote/target";
 import { resumeAudio, suspendAudio } from "./audioGraph";
 import { traceAudio } from "./audioTrace";
+import { createBookmarkSender } from "./bookmarkSaves";
 import { bookOf, CHECK_EVERY_MS, moveFor } from "./bookmarkSync";
 import { createBookmarkKeeper, RESUME_FROM_S, FINISHED_S, STARTED_S } from "./bookmarks";
 import type { PlayerController } from "./controller";
 import { PlayerEngine, type PlayerSnapshot, type QueueState, type Track } from "./engine";
+import { clearProblem, showProblem } from "./problems";
 import { createScrobbler } from "./scrobble";
 import { SEEK_STEP_S, shortcutFor } from "./shortcuts";
 import { useWebQueue } from "./useWebQueue";
@@ -67,6 +70,8 @@ interface ResumeValue {
   startOver(): void;
   undo(): void;
   dismiss(): void;
+  /** Its book starts over: where this player is in it is not to be saved. */
+  forget(): void;
 }
 
 const ResumeContext = createContext<ResumeValue>({
@@ -74,6 +79,7 @@ const ResumeContext = createContext<ResumeValue>({
   startOver: () => undefined,
   undo: () => undefined,
   dismiss: () => undefined,
+  forget: () => undefined,
 });
 
 export function useResumeNotice(): ResumeValue {
@@ -100,12 +106,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         streamUrl: (id) => clientRef.current.url("stream", { id }),
         storage: safeLocalStorage(),
         trace: traceAudio,
+        onProblem: showProblem,
       }),
     [],
   );
   useEffect(() => {
     engine.attach(); // again after StrictMode's unmount (development)
-    return () => engine.destroy();
+    return () => {
+      engine.destroy();
+      // Signed out: the next user of this tab starts on it, neither controlling another
+      // player nor controllable.
+      playHere();
+      disableRemoteTarget();
+    };
   }, [engine]);
   const mode = usePlayerMode();
   const remote = useRemoteMode(engine, mode);
@@ -116,6 +129,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useWebQueue(engine);
   useScrobbling(engine, client);
   useAudioResume(engine);
+  useProblems(engine);
   const resume = useBookmarks(engine);
   // The keyboard drives what the player bar shows.
   useShortcuts(active);
@@ -188,7 +202,8 @@ function useRemoteMode(engine: PlayerEngine, mode: PlayerMode): RemoteController
       if (onScreen && target === SCREEN_TARGET) {
         const back = screenLink.takeBack();
         screenLink.stop();
-        if (back && back.queue.tracks.length) {
+        // Not once signed out (the engine is destroyed): nobody would control it.
+        if (back && back.queue.tracks.length && engine.attached) {
           engine.restoreQueue(back.queue);
           if (back.playing) engine.togglePlay();
         }
@@ -245,8 +260,7 @@ function useBookmarks(engine: PlayerEngine): ResumeValue {
   const [notice, setNotice] = useState<ResumeNotice | null>(null);
   // The latest bookmark this tab knows, of the current track's book.
   const seen = useRef<{ book: string; changedAt: string | null } | null>(null);
-  // Saves in flight, and answered: a check answered meanwhile may be about our own save.
-  const saving = useRef(0);
+  // Saves answered: a check answered meanwhile may be about our own save.
   const answered = useRef(0);
   // The track that started from its beginning (the keeper's `resume`): resumed when known.
   const resumeWanted = useRef<string | null>(null);
@@ -310,29 +324,29 @@ function useBookmarks(engine: PlayerEngine): ResumeValue {
 
   /** After a save or a removal: known, or refused (another device moved on: follow it). */
   const settle = useCallback(
-    (track: Track, request: Promise<CheckedBookmark>) => {
-      saving.current++;
-      void request
-        .then((result) => {
-          if (result.saved) know(track, result.bookmark);
-          else if (result.bookmark && sameBook(engine, track)) moveTo(result.bookmark, "follow");
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          saving.current--;
-          answered.current++;
-        });
+    (track: Track, result: CheckedBookmark | null) => {
+      answered.current++;
+      if (!result || !sameBook(engine, track)) return; // offline, or the listener moved on
+      if (result.saved) know(track, result.bookmark);
+      // Not refused because of our own save (two sent at once while leaving the page).
+      else if (result.bookmark && result.bookmark.changedAt !== seenFor(track)) moveTo(result.bookmark, "follow");
     },
-    [engine, know, moveTo],
+    [engine, know, seenFor, moveTo],
   );
+  const sender = useMemo(() => createBookmarkSender(settle), [settle]);
 
   const save = useCallback(
     (track: Track, seconds: number, keepalive?: boolean) =>
-      settle(
-        track,
-        api.saveBookmark(track.id, { positionMs: Math.round(seconds * 1000), seen: seenFor(track), source }, keepalive),
+      sender.add(
+        {
+          track,
+          seen: seenFor(track),
+          send: (seen, now) =>
+            api.saveBookmark(track.id, { positionMs: Math.round(seconds * 1000), seen, source }, now),
+        },
+        keepalive,
       ),
-    [settle, seenFor, source],
+    [sender, seenFor, source],
   );
 
   /** Playing here (just started): this device has the book now. */
@@ -345,13 +359,18 @@ function useBookmarks(engine: PlayerEngine): ResumeValue {
     () =>
       createBookmarkKeeper({
         save,
-        remove: (track, keepalive) => settle(track, api.removeBookmark(track.id, seenFor(track), keepalive)),
+        remove: (track, keepalive) =>
+          sender.add(
+            { track, seen: seenFor(track), send: (seen, now) => api.removeBookmark(track.id, seen, now) },
+            keepalive,
+          ),
         // Became current: the latest bookmark of its book, then resume or move there.
         started: (track) => {
           resumeWanted.current = null;
           const { playing, positioned } = engine.getSnapshot();
-          void api
-            .getLatestBookmark(track.id, null)
+          void sender
+            .settled(track) // the file just left, in the same book
+            .then(() => api.getLatestBookmark(track.id, null))
             .then(({ bookmark }) => {
               if (engine.getSnapshot().current?.id !== track.id) return;
               know(track, bookmark);
@@ -369,7 +388,7 @@ function useBookmarks(engine: PlayerEngine): ResumeValue {
           resumeWanted.current = track.id;
         },
       }),
-    [engine, save, settle, seenFor, know, moveTo, claim],
+    [engine, save, sender, seenFor, know, moveTo, claim],
   );
   keeperRef.current = keeper;
 
@@ -377,19 +396,19 @@ function useBookmarks(engine: PlayerEngine): ResumeValue {
   const check = useCallback(
     (how: "follow" | "takeOver") => {
       const current = engine.getSnapshot().current;
-      if (!current?.longForm || saving.current > 0 || seen.current?.book !== bookOf(current)) return;
+      if (!current?.longForm || sender.busy || seen.current?.book !== bookOf(current)) return;
       const asked = answered.current;
       void api
         .getLatestBookmark(current.id, seen.current.changedAt)
         .then(({ bookmark, moved }) => {
-          if (answered.current !== asked || saving.current > 0) return; // maybe our own save
+          if (answered.current !== asked || sender.busy) return; // maybe our own save
           if (engine.getSnapshot().current?.id !== current.id) return;
           if (moved && bookmark) moveTo(bookmark, how);
           if (how === "takeOver") claim();
         })
         .catch(() => undefined);
     },
-    [engine, moveTo, claim],
+    [engine, sender, moveTo, claim],
   );
 
   const state = useSyncExternalStore(engine.subscribe, engine.getSnapshot);
@@ -442,7 +461,8 @@ function useBookmarks(engine: PlayerEngine): ResumeValue {
     engine.restoreQueue(queue);
   }, [engine]);
   const dismiss = useCallback(() => setNotice(null), []);
-  return useMemo(() => ({ notice, startOver, undo, dismiss }), [notice, startOver, undo, dismiss]);
+  const forget = useCallback(() => keeperRef.current?.forget(), []);
+  return useMemo(() => ({ notice, startOver, undo, dismiss, forget }), [notice, startOver, undo, dismiss, forget]);
 }
 
 /** `track` is of the current track's book. */
@@ -486,6 +506,14 @@ function useAudioResume(engine: PlayerEngine): void {
   useEffect(() => {
     if (playing) resumeAudio();
     else suspendAudio();
+  }, [playing]);
+}
+
+/** "Cannot be played" goes once something plays again. */
+function useProblems(engine: PlayerEngine): void {
+  const playing = useSyncExternalStore(engine.subscribe, () => engine.getSnapshot().playing);
+  useEffect(() => {
+    if (playing) clearProblem();
   }, [playing]);
 }
 

@@ -28,33 +28,50 @@ const WORDS = {
 
 type Words = (typeof WORDS)[keyof typeof WORDS];
 
+/** Ticked items: id -> name (the confirmation names them). */
+type Ticks = ReadonlyMap<string, string>;
+
+const NAMED_IN_CONFIRMATION = 10;
+
+/** What the confirmation asks: every item by name (the first ones of a long selection), as
+ *  some may be out of sight (a closed album, a filter). */
+export function deleteQuestion(words: Words, albums: Ticks, songs: Ticks): string {
+  const what = [albums.size && plural(albums.size, words.whole), songs.size && plural(songs.size, words.part)]
+    .filter(Boolean)
+    .join(" and ");
+  const names = [...albums.values(), ...songs.values()];
+  const listed = names.slice(0, NAMED_IN_CONFIRMATION).map((name) => `• ${name}`);
+  if (names.length > listed.length) listed.push(`… and ${names.length - listed.length} more`);
+  return `Permanently delete ${what}?\n\n${listed.join("\n")}\n\nThe files are deleted from the disk. This cannot be undone.`;
+}
+
 /** The ticked albums / songs of a section, and deleting them (`onDeleted`: what went). */
 function useDeletion(words: Words, onDeleted?: (albumIds: string[], songIds: string[]) => void) {
-  const [albums, setAlbums] = useState<Set<string>>(() => new Set());
-  const [songs, setSongs] = useState<Set<string>>(() => new Set());
+  const [albums, setAlbums] = useState<Ticks>(() => new Map());
+  const [songs, setSongs] = useState<Ticks>(() => new Map());
   const [result, setResult] = useState<DeleteResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const toggle = (set: Set<string>, update: (s: Set<string>) => void, id: string) => {
-    const next = new Set(set);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
+  const toggle = (ticks: Ticks, update: (t: Ticks) => void, id: string, name: string) => {
+    const next = new Map(ticks);
+    if (!next.delete(id)) next.set(id, name);
     update(next);
   };
 
+  const clear = () => {
+    setAlbums(new Map());
+    setSongs(new Map());
+  };
+
   async function onDelete() {
-    const what = [albums.size && plural(albums.size, words.whole), songs.size && plural(songs.size, words.part)]
-      .filter(Boolean)
-      .join(" and ");
-    if (!window.confirm(`Permanently delete ${what}?\n\nThe files are deleted from the disk. This cannot be undone.`)) return;
+    if (!window.confirm(deleteQuestion(words, albums, songs))) return;
     setBusy(true);
     setError(null);
     try {
-      const deleted = { albums: [...albums], songs: [...songs] };
+      const deleted = { albums: [...albums.keys()], songs: [...songs.keys()] };
       setResult(await api.deleteMusic(deleted.albums, deleted.songs));
-      setAlbums(new Set());
-      setSongs(new Set());
+      clear();
       invalidateSubsonicCache();
       onDeleted?.(deleted.albums, deleted.songs);
     } catch (e) {
@@ -90,8 +107,9 @@ function useDeletion(words: Words, onDeleted?: (albumIds: string[], songIds: str
   return {
     albums,
     songs,
-    toggleAlbum: (id: string) => toggle(albums, setAlbums, id),
-    toggleSong: (id: string) => toggle(songs, setSongs, id),
+    toggleAlbum: (id: string, name: string) => toggle(albums, setAlbums, id, name),
+    toggleSong: (id: string, name: string) => toggle(songs, setSongs, id, name),
+    clear,
     footer,
   };
 }
@@ -110,6 +128,11 @@ function MusicDelete() {
   // The chosen artist is gone once all its albums are deleted: back to "Choose an artist".
   const selected = allArtists.some((a) => a.id === artistId) ? artistId : "";
 
+  function chooseArtist(id: string) {
+    setArtistId(id);
+    deletion.clear(); // never delete what is no longer on screen
+  }
+
   return (
     <section className="settings-section settings-section--wide">
       <h2 className="settings-section__title">Delete music</h2>
@@ -121,7 +144,7 @@ function MusicDelete() {
         </label>
         <label className="field">
           <span className="field__label">Artist</span>
-          <select className="field__input" value={selected} onChange={(e) => setArtistId(e.target.value)}>
+          <select className="field__input" value={selected} onChange={(e) => chooseArtist(e.target.value)}>
             <option value="">Choose an artist ({shown.length})</option>
             {shown.map((a) => (
               <option key={a.id} value={a.id}>
@@ -181,10 +204,10 @@ function ArtistAlbums({
   ...ticks
 }: {
   artistId: string;
-  albums: Set<string>;
-  songs: Set<string>;
-  onToggleAlbum(id: string): void;
-  onToggleSong(id: string): void;
+  albums: Ticks;
+  songs: Ticks;
+  onToggleAlbum(id: string, name: string): void;
+  onToggleSong(id: string, name: string): void;
 }) {
   const artist = useSubsonic("getArtist", { id: artistId });
   if (artist.error) return <p className="text-error">{artist.error.message}</p>;
@@ -201,10 +224,10 @@ function AlbumList({
 }: {
   list: AlbumID3[];
   expanded?: boolean;
-  albums: Set<string>;
-  songs: Set<string>;
-  onToggleAlbum(id: string): void;
-  onToggleSong(id: string): void;
+  albums: Ticks;
+  songs: Ticks;
+  onToggleAlbum(id: string, name: string): void;
+  onToggleSong(id: string, name: string): void;
 }) {
   const [open, setOpen] = useState<string | null>(expanded ? (list[0]?.id ?? null) : null);
 
@@ -217,7 +240,7 @@ function AlbumList({
               type="checkbox"
               aria-label={`Delete album ${album.name}`}
               checked={albums.has(album.id)}
-              onChange={() => onToggleAlbum(album.id)}
+              onChange={() => onToggleAlbum(album.id, album.name)}
             />
             <CoverArt id={album.coverArt} size={40} className="delete-list__cover" />
             <button className="browser__open" type="button" onClick={() => setOpen(open === album.id ? null : album.id)}>
@@ -244,8 +267,8 @@ function AlbumSongs({
 }: {
   albumId: string;
   disabled: boolean;
-  songs: Set<string>;
-  onToggle(id: string): void;
+  songs: Ticks;
+  onToggle(id: string, name: string): void;
 }) {
   const album = useSubsonic("getAlbum", { id: albumId });
   return (
@@ -270,8 +293,8 @@ function SongRows({
 }: {
   songs: Child[];
   disabled: boolean;
-  ticked: Set<string>;
-  onToggle(id: string): void;
+  ticked: Ticks;
+  onToggle(id: string, name: string): void;
   label: string;
   number(song: Child, index: number): string | number;
 }) {
@@ -284,7 +307,7 @@ function SongRows({
             aria-label={`Delete ${label} ${song.title}`}
             disabled={disabled}
             checked={disabled || ticked.has(song.id)}
-            onChange={() => onToggle(song.id)}
+            onChange={() => onToggle(song.id, song.title)}
           />
           <span className="tracks__number">{number(song, index)}</span>
           <span>{song.title}</span>
@@ -313,8 +336,10 @@ function SpokenDelete({ kind }: { kind: SpokenKind }) {
   }, [kind]);
   useEffect(load, [load]);
   const deletion = useDeletion(words, load);
-  const shown = (shows ?? []).filter((s) =>
-    `${s.title} ${s.author}`.toLowerCase().includes(filter.trim().toLowerCase()),
+  // Ticked ones stay in the list whatever the filter.
+  const shown = (shows ?? []).filter(
+    (s) =>
+      deletion.albums.has(s.id) || `${s.title} ${s.author}`.toLowerCase().includes(filter.trim().toLowerCase()),
   );
 
   return (
@@ -341,7 +366,7 @@ function SpokenDelete({ kind }: { kind: SpokenKind }) {
                     type="checkbox"
                     aria-label={`Delete ${words.whole} ${show.title}`}
                     checked={deletion.albums.has(show.id)}
-                    onChange={() => deletion.toggleAlbum(show.id)}
+                    onChange={() => deletion.toggleAlbum(show.id, show.title)}
                   />
                   <CoverArt id={show.coverArt ?? undefined} size={40} className="delete-list__cover" />
                   <button className="browser__open" type="button" onClick={() => setOpen(open === show.id ? null : show.id)}>
@@ -383,8 +408,8 @@ function ShowEpisodes({
   label: string;
   numbered: boolean;
   disabled: boolean;
-  songs: Set<string>;
-  onToggle(id: string): void;
+  songs: Ticks;
+  onToggle(id: string, name: string): void;
 }) {
   const [episodes, setEpisodes] = useState<Child[] | null>(null);
   useEffect(() => {

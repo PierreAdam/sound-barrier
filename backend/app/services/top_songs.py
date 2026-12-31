@@ -2,7 +2,7 @@
 artist page): their 30-second previews (Deezer, looked up when played, never stored)
 and the albums they are on (MusicBrainz, cached in `artist_info`).
 
-Only Last.fm's top songs of the artist (artist_info.TOP_TRACKS_SHOWN) are accepted: this
+Only the top songs shown for the artist (artist_info.TOP_TRACKS_SHOWN) are accepted: this
 is not a way to search Deezer or MusicBrainz for anything.
 """
 
@@ -12,13 +12,17 @@ from datetime import UTC, datetime
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db import release
 from app.external import deezer
 from app.models import AppUser, Artist, ArtistInfo
-from app.services import artist_info, browsing, discography, server_settings
+from app.services import artist_info, browsing, discography, discoveries, server_settings
 
 
-def _titles(row: ArtistInfo) -> list[str]:
-    return [str(t["title"]) for t in artist_info.unique_top(row.top_tracks)]
+async def _titles(session: AsyncSession, row: ArtistInfo | None) -> list[str]:
+    if row is None:
+        return []
+    found = await discoveries.current(session, row)
+    return [str(t["title"]) for t in artist_info.unique_top(found.top_tracks)]
 
 
 async def preview(
@@ -28,8 +32,9 @@ async def preview(
     none). ExternalServiceError if Deezer is not reachable."""
     row = await session.get(ArtistInfo, artist_id)
     found = await session.get(Artist, artist_id)
-    if row is None or found is None or title not in _titles(row):
+    if found is None or title not in await _titles(session, row):
         return None
+    await release(session)
     return await deezer.preview(http, found.name, title)
 
 
@@ -48,7 +53,8 @@ async def track_albums(
         return None
     settings = await server_settings.get_external_services(session)
     row = await session.get(ArtistInfo, artist_id)
-    titles = [t for t in titles if row is not None and t in _titles(row)]
+    known = await _titles(session, row)
+    titles = [t for t in titles if t in known]
     if not settings.musicbrainz or row is None:
         return [discography.TrackAlbums(title, []) for title in titles]
     artist, albums = found[0].artist, [entry.album for entry in found[1]]
@@ -62,6 +68,7 @@ async def track_albums(
         row.track_albums_fetched_at = now
     groups = discography.groups_of(row)
     if row.discography_mbid:
+        await release(session)
         row.track_albums = await discography.find_track_albums(
             http, row.discography_mbid, groups, titles, row.track_albums, artist.name
         )

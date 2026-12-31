@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
+from sqlalchemy import text
 
 from app.core.db import Database
 from app.scanner.scanner import run_scan
@@ -86,3 +87,38 @@ async def test_private_playlists(
     await ok(client, user, "updatePlaylist", playlistId=mine["id"], public="true")
     refused = await call(client, other, "deletePlaylist", id=mine["id"])
     assert refused["error"]["code"] == 50
+
+
+async def test_editing_keeps_songs_that_are_offline(
+    db: Database, client: AsyncClient, user: SubsonicUser, songs: list[str]
+) -> None:
+    playlist_id = (await ok(client, user, "createPlaylist", name="P", songId=songs[:3]))[
+        "playlist"
+    ]["id"]
+
+    async def offline(missing: str) -> None:
+        async with db.session() as session:
+            await session.execute(
+                text(f"UPDATE song SET missing_since = {missing} WHERE id = :id"), {"id": songs[0]}
+            )
+            await session.commit()
+
+    async def entries() -> list[str]:
+        found = (await ok(client, user, "getPlaylist", id=playlist_id))["playlist"]
+        assert found["songCount"] == len(found["entry"])
+        return [s["id"] for s in found["entry"]]
+
+    await offline("now()")
+    assert await entries() == [songs[1], songs[2]]
+    # Index 0 is the first song shown (songs[1]), not the hidden one before it.
+    await ok(
+        client,
+        user,
+        "updatePlaylist",
+        playlistId=playlist_id,
+        songIdToAdd=songs[3],
+        songIndexToRemove="0",
+    )
+    assert await entries() == [songs[2], songs[3]]
+    await offline("NULL")
+    assert await entries() == [songs[0], songs[2], songs[3]]

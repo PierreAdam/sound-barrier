@@ -6,6 +6,7 @@ import pytest
 from fastapi import FastAPI
 
 from app.core.config import Settings
+from app.library_manager.tagger import TaggerError
 from tests.integration.conftest import SubsonicUser, signed_in
 
 pytestmark = pytest.mark.integration
@@ -52,3 +53,17 @@ async def test_cleanup(
 async def test_cleanup_is_for_admins(app: FastAPI, user: SubsonicUser) -> None:
     async with signed_in(app, user) as web:
         assert (await web.post("/api/manage/cleanup")).status_code == 403
+
+
+async def test_unmounted_library(
+    app: FastAPI, admin: SubsonicUser, library: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unmounted(library_root: Path) -> int:
+        raise TaggerError("is the drive mounted?")
+
+    monkeypatch.setattr(app.state.imports.tagger, "forget_missing", unmounted)
+    async with signed_in(app, admin) as web:
+        cleanup = await web.post("/api/manage/cleanup")  # the rest of the cleanup is done
+        assert (cleanup.status_code, cleanup.json()["beetsMissing"]) == (200, 0)
+        refused = await web.post("/api/manage/forget-missing")
+    assert refused.status_code == 409 and "mounted" in refused.json()["detail"]

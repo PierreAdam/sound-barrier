@@ -20,7 +20,7 @@ from app.library_manager.tagger import (
     TaggerError,
     TaggerLibrary,
 )
-from tests.audio import make_track
+from tests.audio import album_tracks, make_track
 
 RELEASE_ID = "11111111-2222-3333-4444-555555555555"
 
@@ -261,3 +261,24 @@ def test_write_tags_keeps_beets_in_sync(
     assert (item.title, item.year) == ("Edited", 1999)
     assert item.get_album().year == 1999  # the album row follows
     assert (item.month, item.day) == (0, 0)  # the old date no longer applies
+
+
+def test_unmounted_library_keeps_the_database(tagger: BeetsTagger, tmp_path: Path) -> None:
+    library = tmp_path / "library"
+    album_tracks(library, "Band", "Album", 2)
+    tagger.apply(
+        files.read_items(library / "Band" / "Album"),
+        None,
+        library,
+        ImportOptions(mode=ImportMode.IN_PLACE),
+    )
+    library.rename(tmp_path / "elsewhere")
+    for mount_point in (False, True):  # the folder is gone, then there but empty
+        if mount_point:
+            library.mkdir()
+        with pytest.raises(TaggerError, match="mounted"):
+            tagger.forget_missing(library)
+    library.rmdir()
+    (tmp_path / "elsewhere").rename(library)
+    known = tagger.library(library)
+    assert known is not None and (len(known.paths), known.missing) == (2, [])

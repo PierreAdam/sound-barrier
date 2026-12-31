@@ -1,9 +1,10 @@
 """Plays (Subsonic `scrobble`): play counts and "last played" per user, play history,
-"now playing"."""
+"now playing". Users may have them reported to ListenBrainz too (services/listens.py)."""
 
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
@@ -17,7 +18,7 @@ from app.models import (
     PlayHistory,
     SongAnnotation,
 )
-from app.services import browsing
+from app.services import browsing, listens
 from app.services.browsing import SongEntry
 
 type _Annotation = type[SongAnnotation] | type[AlbumAnnotation] | type[ArtistAnnotation]
@@ -40,6 +41,13 @@ async def _count_play(
     )
 
 
+@dataclass
+class Scrobbled:
+    handled: int = 0  # songs taken into account
+    to_report: bool = False  # listens were kept for ListenBrainz: wake the reporter
+    playing: dict[str, Any] | None = None  # to announce there (its `track_metadata`)
+
+
 async def scrobble(
     session: AsyncSession,
     user: AppUser,
@@ -48,18 +56,19 @@ async def scrobble(
     *,
     submission: bool,
     client: str,
-) -> int:
+) -> Scrobbled:
     """`submission`: counted plays (song, album, artist counts; history). Otherwise the
-    songs being played now. Unknown / invisible songs are ignored. Returns how many
-    songs were taken into account."""
+    songs being played now. Unknown / invisible songs are ignored."""
     entries = await browsing.get_songs(session, user, song_ids)
     now = datetime.now(UTC)
-    handled = 0
+    result = Scrobbled()
+    reporting = await listens.reporting(session, user)
     for index, song_id in enumerate(song_ids):
         entry = entries.get(song_id)
         if entry is None:
             continue
-        handled += 1
+        result.handled += 1
+        reported = reporting and listens.is_reported(entry)
         at = (times[index] if index < len(times) else None) or now
         song = entry.song
         if not submission:
@@ -72,6 +81,8 @@ async def scrobble(
                     set_={"song_id": song.id, "updated_at": now},
                 )
             )
+            if reported:
+                result.playing = await listens.describe(session, entry, client)
             continue
         session.add(
             PlayHistory(
@@ -81,8 +92,11 @@ async def scrobble(
         await _count_play(session, SongAnnotation, user, song.id, at)
         await _count_play(session, AlbumAnnotation, user, song.album_id, at)
         await _count_play(session, ArtistAnnotation, user, song.artist_id, at)
+        if reported:
+            await listens.add(session, user, entry, at, client)
+            result.to_report = True
     await session.flush()
-    return handled
+    return result
 
 
 @dataclass(frozen=True)

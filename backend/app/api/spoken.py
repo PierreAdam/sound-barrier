@@ -10,6 +10,7 @@ from pydantic import Field
 
 from app.api.deps import AdminCaller, ApiModel, CurrentCaller, DbSession
 from app.api.songs import web_song
+from app.core.db import release
 from app.external import ExternalServiceError, books
 from app.services import (
     bookmarks,
@@ -255,6 +256,7 @@ class AudibleChaptersOut(ApiModel):
 
 async def _audible_region(session: DbSession) -> str:
     services = await server_settings.get_external_services(session)
+    await release(session)  # Audible is asked next
     if not services.audible:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, "Audible lookups are off (Settings → External services)"

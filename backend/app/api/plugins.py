@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse
 
 from app.api.deps import AdminCaller, ApiModel, DbSession
 from app.core.config import Settings
+from app.core.db import release
 from app.plugins import PLUGINS, capabilities
 from app.plugins.base import (
     SAMPLE_ALBUM,
@@ -133,7 +134,6 @@ async def save_plugin(
         )
     except PluginSettingsError as error:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(error)) from None
-    await session.commit()
     return SavedPluginOut(plugin=_out(state), warnings=warnings)
 
 
@@ -164,6 +164,7 @@ async def plugin_asset(
     plugin = _plugin(plugin_id)
     state = await plugins.get(session, plugin)
     context = plugins.context(plugin, request.app.state.http, _data_dir(request))
+    await release(session)  # fetched online the first time
     found = await plugin.asset(name, state.settings, context)
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such file")

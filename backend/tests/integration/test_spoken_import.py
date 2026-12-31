@@ -15,7 +15,7 @@ from httpx import AsyncClient
 from app.scanner.tags import read_audio_file
 from app.services import server_settings
 from tests.audio import COVER_JPG, make_track
-from tests.integration.conftest import SubsonicUser, signed_in
+from tests.integration.conftest import SubsonicUser, fake_web, signed_in
 from tests.integration.test_manage import wait_scans
 from tests.integration.test_spoken import spoken  # noqa: F401  (fixture)
 
@@ -136,7 +136,7 @@ class FakeCatalogs:
 async def catalogs(app: FastAPI) -> AsyncIterator[FakeCatalogs]:
     fake = FakeCatalogs()
     real = app.state.http
-    app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(fake.handle))
+    app.state.http = fake_web(app, fake.handle)
     yield fake
     await app.state.http.aclose()
     app.state.http = real

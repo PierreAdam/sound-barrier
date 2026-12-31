@@ -1,8 +1,18 @@
+import shutil
 from pathlib import Path
 
 import pytest
 
-from app.library_manager.spoken_review import clean_chapter, clean_title, find_units
+from app.library_manager import files
+from app.library_manager.spoken_review import (
+    AUDIOBOOK,
+    Entry,
+    SpokenMetadata,
+    clean_chapter,
+    clean_title,
+    find_units,
+    place,
+)
 from tests.audio import make_track
 
 
@@ -80,3 +90,35 @@ def test_audible_titles_without_their_series(title: str, series: str | None, cle
     from app.external.books import without_series
 
     assert without_series(title, series) == clean
+
+
+@pytest.mark.parametrize("move", [False, True])
+def test_failed_copy_can_be_tried_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, move: bool
+) -> None:
+    sources = [make_track(tmp_path / "inbox" / f"0{n}", title=f"C{n}") for n in (1, 2)]
+    root = tmp_path / "books"
+    metadata = SpokenMetadata(
+        title="Dune", author="Frank Herbert", entries=[Entry(str(s), s.stem) for s in sources]
+    )
+    real_copy = shutil.copy2
+
+    def disk_full_at_the_second(source: Path, target: Path) -> None:
+        if Path(source).name == sources[1].name:
+            Path(target).write_bytes(b"truncated")
+            raise OSError("No space left on device")
+        real_copy(source, target)
+
+    def another_disk(*_: object) -> None:
+        raise OSError("Invalid cross-device link")
+
+    with monkeypatch.context() as patched:
+        patched.setattr("app.library_manager.files.shutil.copy2", disk_full_at_the_second)
+        patched.setattr(Path, "rename", another_disk)
+        with pytest.raises(OSError):
+            place(AUDIOBOOK, metadata, root, move=move, cover=None)
+    assert all(s.exists() for s in sources)
+    assert list(files.audio_files(root)) == []
+
+    placed = place(AUDIOBOOK, metadata, root, move=move, cover=None)
+    assert len(placed.files) == 2

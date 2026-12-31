@@ -6,7 +6,7 @@ URLs, which must not make the server fetch anything else.
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -38,6 +38,10 @@ class CoverContext:
 
     release_group_id: str | None = None  # MusicBrainz, from the album's tags
     keys: Mapping[str, str] = field(default_factory=dict[str, str])  # external services
+    sources: Collection[str] | None = None  # provider ids chosen in Settings (None: all)
+
+    def uses(self, provider_id: str) -> bool:
+        return self.sources is None or provider_id in self.sources
 
 
 class CoverProvider(ABC):
@@ -194,7 +198,7 @@ async def find_cover(
 ) -> CoverResult | None:
     """The best cover of an album without asking anyone: the first source that has one.
     Deezer searches by text, so its answer must be this artist and this title."""
-    for provider_id in AUTOMATIC_ORDER:
+    for provider_id in filter(context.uses, AUTOMATIC_ORDER):
         provider = COVER_PROVIDERS[provider_id]
         results = await provider.search(http, f"{artist} {title}", context)
         if provider_id == "deezer":

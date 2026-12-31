@@ -5,7 +5,7 @@ import asyncio
 import subprocess
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
@@ -335,3 +335,68 @@ async def test_on_air_what_plays_and_comes_next_as_heard_late(tmp_path: Path) ->
         assert [t["title"] for t in player.on_air(upcoming=5)["upcoming"]] == ["three", "one"]
     finally:
         await player.close()
+
+
+async def _soon(condition: Callable[[], bool], seconds: float = 20) -> bool:
+    for _ in range(round(seconds / 0.05)):
+        if condition():
+            return True
+        await asyncio.sleep(0.05)
+    return False
+
+
+def _unreadable(library: Library, count: int) -> list[dict[str, Any]]:
+    tracks: list[dict[str, Any]] = []
+    for n in range(count):
+        song_id = str(uuid.uuid4())
+        library.files[song_id] = library.root / f"gone-{n}.mp3"  # the disk is offline
+        tracks.append({"id": song_id, "title": f"Gone {n}", "durationSeconds": 60})
+    return tracks
+
+
+async def test_unreadable_files_do_not_block_the_commands(tmp_path: Path) -> None:
+    library = Library(tmp_path)
+    player = await _player(library, always_on=True)
+    try:
+        await player.command({"name": "repeat"})  # all: it would go round for ever
+        await player.command({"name": "playQueue", "tracks": _unreadable(library, 2)})
+        await asyncio.wait_for(player.command({"name": "pause"}), 2)
+        assert player.state()["playing"] is False
+        # Played again, it stops by itself after a few files.
+        await player.command({"name": "play"})
+        assert await _soon(lambda: not player.state()["playing"])
+    finally:
+        await player.close()
+
+
+async def test_an_unreadable_file_is_skipped(tmp_path: Path) -> None:
+    library = Library(tmp_path)
+    good = library.tone("good.mp3", 5)
+    player = await _player(library, always_on=True)
+    try:
+        await player.command({"name": "playQueue", "tracks": [*_unreadable(library, 3), good]})
+        assert await _soon(lambda: player.position > 0)
+        assert player.state()["current"]["id"] == good["id"]
+        assert player.state()["playing"] is True
+    finally:
+        await player.close()
+
+
+async def test_started_twice_at_once_there_is_one_player(tmp_path: Path) -> None:
+    assert FFMPEG is not None
+    library = Library(tmp_path)
+    hub = RemoteHub()
+    user = uuid.uuid4()
+    phone = Inbox()
+    remote = hub.join(user, phone)
+    await hub.handle(remote, {"type": "remote"})
+    players = ServerPlayers(hub)
+    try:
+        first, second = await asyncio.gather(
+            *(players.ensure(user, FFMPEG, library.resolve) for _ in range(2))
+        )
+        assert first is second
+        assert len(phone.last["targets"]) == 1
+    finally:
+        await players.close()
+    assert phone.last["targets"] == []

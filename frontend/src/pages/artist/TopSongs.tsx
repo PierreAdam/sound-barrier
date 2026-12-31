@@ -7,19 +7,21 @@ import { songToTrack, usePlayer } from "../../player/PlayerContext";
 import type { PreviewState, usePreviews } from "./usePreviews";
 
 /**
- * An artist's top songs (Last.fm), with their popularity. Songs of the library play in
- * the main player (the queue: the owned songs of the list); the others have a 30-second
+ * An artist's top songs, with their popularity (listeners on `source`: ListenBrainz or
+ * Last.fm). Songs of the library play in the main player (the queue: the owned songs of the list); the others have a 30-second
  * preview and the albums they are on (a click shows these albums: `onShowAlbums`).
  * `markMissing`: say which songs the library does not have (when it has some).
  */
 export function TopSongs({
   rows,
+  source,
   albums,
   previews,
   onShowAlbums,
   markMissing = false,
 }: {
   rows: TopTrack[];
+  source: string;
   albums: Map<string, TrackAlbum[]> | null; // of the songs not owned; null: still loading
   previews: ReturnType<typeof usePreviews>;
   onShowAlbums(title: string, albums: TrackAlbum[]): void;
@@ -99,7 +101,7 @@ export function TopSongs({
                 <span className="top-tracks__album-below">{album}</span>
               </td>
               <td className="top-tracks__album">{album}</td>
-              <td className="top-tracks__popularity" title={`${row.listeners.toLocaleString()} listeners on Last.fm`}>
+              <td className="top-tracks__popularity" title={`${row.listeners.toLocaleString()} listeners on ${source}`}>
                 <span className="popularity">
                   <span className="popularity__bar" aria-hidden>
                     <span className="popularity__fill" style={{ width: `${(row.listeners / most) * 100}%` }} />

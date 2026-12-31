@@ -7,7 +7,7 @@ import { FolderIcon } from "../../components/Icons";
 export function ImportSection() {
   const [settings, setSettings] = useState<ManageSettings | null>(null);
   const [root, setRoot] = useState("");
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [message, setMessage] = useState<{ ok: boolean; text: string; folder?: boolean } | null>(null);
 
   useEffect(() => {
     api
@@ -21,7 +21,7 @@ export function ImportSection() {
 
   if (!settings) {
     return (
-      <section className="settings-section settings-section--wide">
+      <section className="settings-section settings-section--full">
         <h2 className="settings-section__title">Import</h2>
         {message ? <p className="text-error">{message.text}</p> : <p className="text-muted">Loading…</p>}
       </section>
@@ -30,6 +30,7 @@ export function ImportSection() {
 
   async function save(update: Partial<{ root: string | null; autoApplyStrong: boolean; transcodeLossless: boolean }>) {
     if (!settings) return;
+    const folder = "root" in update; // the card that shows the message
     try {
       const saved = await api.setManageSettings({
         root: settings.root,
@@ -39,9 +40,9 @@ export function ImportSection() {
       });
       setSettings(saved);
       setRoot(saved.root ?? "");
-      setMessage({ ok: true, text: "Import settings saved." });
+      setMessage({ ok: true, text: "Import settings saved.", folder });
     } catch (e) {
-      setMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
+      setMessage({ ok: false, folder, text: e instanceof Error ? e.message : String(e) });
     }
   }
 
@@ -50,58 +51,65 @@ export function ImportSection() {
     void save({ root: root.trim() || null });
   }
 
+  const saved = message && <p className={message.ok ? "text-success" : "text-error"}>{message.text}</p>;
   return (
-    <section className="settings-section settings-section--wide">
-      <h2 className="settings-section__title">Import</h2>
-      <form className="folder-form" onSubmit={onSubmit}>
-        <label className="field">
-          <span className="field__label">Import root folder</span>
-          <div className="folder-form__row">
-            <FolderIcon />
-            <input
-              className="field__input"
-              placeholder="/downloads or W:\\downloads"
-              spellCheck={false}
-              value={root}
-              onChange={(e) => setRoot(e.target.value)}
-            />
-            <button className="button button--primary" type="submit" disabled={root.trim() === (settings.root ?? "")}>
-              Save
-            </button>
-          </div>
+    <>
+      <section className="settings-section">
+        <h2 className="settings-section__title">Import folder</h2>
+        <form className="folder-form" onSubmit={onSubmit}>
+          <label className="field">
+            <span className="field__label">Import root folder</span>
+            <div className="folder-form__row">
+              <FolderIcon />
+              <input
+                className="field__input"
+                placeholder="/downloads or W:\\downloads"
+                spellCheck={false}
+                value={root}
+                onChange={(e) => setRoot(e.target.value)}
+              />
+              <button className="button button--primary" type="submit" disabled={root.trim() === (settings.root ?? "")}>
+                Save
+              </button>
+            </div>
+          </label>
+          {settings.root && !settings.rootReachable && (
+            <p className="text-error">This folder is not reachable from the server.</p>
+          )}
+          <p className="text-muted">
+            Where new music is downloaded. The Library Management page shows what is inside it; only this folder and its
+            sub-folders can be browsed and imported. Files are copied into the library: the originals are kept.
+          </p>
+        </form>
+        {message?.folder && saved}
+      </section>
+
+      <section className="settings-section">
+        <h2 className="settings-section__title">While importing</h2>
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={settings.transcodeLossless}
+            disabled={!settings.ffmpegAvailable}
+            onChange={(e) => void save({ transcodeLossless: e.target.checked })}
+          />
+          <span>
+            Convert lossless files (FLAC, WAV, AIFF, APE, WavPack) to MP3 320 kbps while importing (with ffmpeg; tags
+            and covers are kept)
+          </span>
         </label>
-        {settings.root && !settings.rootReachable && (
-          <p className="text-error">This folder is not reachable from the server.</p>
-        )}
-        <p className="text-muted">
-          Where new music is downloaded. The Library Management page shows what is inside it; only this folder and its
-          sub-folders can be browsed and imported. Files are copied into the library: the originals are kept.
-        </p>
-      </form>
+        {!settings.ffmpegAvailable && <p className="text-error">ffmpeg is not installed on the server.</p>}
 
-      <label className="checkbox">
-        <input
-          type="checkbox"
-          checked={settings.transcodeLossless}
-          disabled={!settings.ffmpegAvailable}
-          onChange={(e) => void save({ transcodeLossless: e.target.checked })}
-        />
-        <span>
-          Convert lossless files (FLAC, WAV, AIFF, APE, WavPack) to MP3 320 kbps while importing (with ffmpeg; tags
-          and covers are kept)
-        </span>
-      </label>
-      {!settings.ffmpegAvailable && <p className="text-error">ffmpeg is not installed on the server.</p>}
-
-      <label className="checkbox">
-        <input
-          type="checkbox"
-          checked={settings.autoApplyStrong}
-          onChange={(e) => void save({ autoApplyStrong: e.target.checked })}
-        />
-        <span>Import confident matches without asking (only doubtful albums wait for review)</span>
-      </label>
-      {message && <p className={message.ok ? "text-success" : "text-error"}>{message.text}</p>}
-    </section>
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={settings.autoApplyStrong}
+            onChange={(e) => void save({ autoApplyStrong: e.target.checked })}
+          />
+          <span>Import confident matches without asking (only doubtful albums wait for review)</span>
+        </label>
+        {message && !message.folder && saved}
+      </section>
+    </>
   );
 }

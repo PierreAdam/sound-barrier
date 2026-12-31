@@ -14,34 +14,42 @@ export function PlayerSection() {
   return (
     <section className="settings-section">
       <h2 className="settings-section__title">Player</h2>
-      <label className="checkbox">
-        <input type="checkbox" checked={state.crossfade} onChange={() => engine.toggleCrossfade()} />
-        <span>Crossfade: start the next song before the current one ends</span>
-      </label>
-      <label className="field field--inline">
-        <span className="field__label">Crossfade duration</span>
-        <input
-          className="slider settings-section__slider"
-          type="range"
-          min={1}
-          max={MAX_CROSSFADE_SECONDS}
-          step={1}
-          value={state.crossfadeSeconds}
-          onChange={(e) => engine.setCrossfadeSeconds(Number(e.target.value))}
-        />
-        <span className="settings-section__value">{state.crossfadeSeconds} s</span>
-      </label>
-      <p className="text-muted">
-        Crossfade is saved with your account. Volume, shuffle and repeat are kept in each browser.
-      </p>
-      <label className="checkbox">
-        <input type="checkbox" checked={lowPower} onChange={() => setLowPower(!lowPower)} />
-        <span>
-          Lighter animations, for a less powerful computer: the visualizers and the lyrics draw {LOW_POWER_FPS} frames a
-          second instead of the screen&apos;s rate
-        </span>
-      </label>
-      <p className="text-muted">Kept in this browser: the same account may be used on a desktop and a small laptop.</p>
+      <div className="setting-rows">
+        <label className="setting-row setting-row--switch">
+          <span className="setting-row__text">
+            <span className="setting-row__label">Crossfade</span>
+            <span className="field__help text-muted">
+              Starts the next song before the current one ends. Saved with your account.
+            </span>
+          </span>
+          <input type="checkbox" checked={state.crossfade} onChange={() => engine.toggleCrossfade()} />
+        </label>
+        <label className="setting-row">
+          <span className="setting-row__label">Crossfade duration</span>
+          <span className="setting-row__control">
+            <input
+              className="slider settings-section__slider"
+              type="range"
+              min={1}
+              max={MAX_CROSSFADE_SECONDS}
+              step={1}
+              value={state.crossfadeSeconds}
+              onChange={(e) => engine.setCrossfadeSeconds(Number(e.target.value))}
+            />
+            <span className="settings-section__value">{state.crossfadeSeconds} s</span>
+          </span>
+        </label>
+        <label className="setting-row setting-row--switch">
+          <span className="setting-row__text">
+            <span className="setting-row__label">Lighter animations</span>
+            <span className="field__help text-muted">
+              For a less powerful computer: the visualizers and the lyrics draw {LOW_POWER_FPS} frames a second. Kept in
+              this browser, like volume, shuffle and repeat.
+            </span>
+          </span>
+          <input type="checkbox" checked={lowPower} onChange={() => setLowPower(!lowPower)} />
+        </label>
+      </div>
     </section>
   );
 }

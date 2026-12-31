@@ -26,9 +26,10 @@ class AlbumInfo(Base):
 
 
 class ArtistInfo(Base):
-    """Biography, similar artists and top tracks (Last.fm), picture (a picture provider)
-    and discography (MusicBrainz) of an artist. Refreshed after some time; the picture
-    file itself is kept in the data folder (`artist-pictures/<artist id>`)."""
+    """Biography (Wikipedia, Last.fm), similar artists and top tracks (ListenBrainz, Last.fm),
+    picture (a picture provider) and discography (MusicBrainz) of an artist. Refreshed after
+    some time; the picture file itself is kept in the data folder
+    (`artist-pictures/<artist id>`)."""
 
     __tablename__ = "artist_info"
 
@@ -43,6 +44,23 @@ class ArtistInfo(Base):
     top_tracks: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)  # [{title, mbid, playcount}]
     info_fetched_at: Mapped[datetime | None]
     info_error: Mapped[str | None]
+    # Wikipedia (see services/biography.py)
+    wiki_mbid: Mapped[str | None]  # the MusicBrainz artist id the article was looked up for
+    wiki_url: Mapped[str | None]
+    wiki_biography: Mapped[str | None]
+    wiki_fetched_at: Mapped[datetime | None]  # also when there is no article
+    wiki_error: Mapped[str | None]
+    # ListenBrainz (see services/discoveries.py)
+    lb_mbid: Mapped[str | None]  # the MusicBrainz artist id it was asked about
+    lb_similar: Mapped[list[dict[str, Any]]] = mapped_column(  # [{name, mbid}]
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    # [{title, mbid, listeners, playcount}], most popular first
+    lb_top_tracks: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    lb_fetched_at: Mapped[datetime | None]
+    lb_error: Mapped[str | None]
     # Picture
     picture_source: Mapped[str | None]  # provider id, None: no picture
     picture_page_url: Mapped[str | None]  # the artist's page at the source (credit)
@@ -73,10 +91,10 @@ class ArtistInfo(Base):
 
 class ExternalArtist(Base):
     """An artist that is not in the library, shown when following a similar artist:
-    Last.fm profile, picture and MusicBrainz discography, cached like `ArtistInfo` (see
-    services/external_artist.py). Rows not viewed for a while are removed (maintenance);
-    the picture file is `external-artist-pictures/<id>` in the data folder. No audio is
-    ever stored: previews are looked up when played."""
+    biography, Last.fm / ListenBrainz profile, picture and MusicBrainz discography, cached
+    like `ArtistInfo` (see services/external_artist.py). Rows not viewed for a while are
+    removed (maintenance); the picture file is `external-artist-pictures/<id>` in the
+    data folder. No audio is ever stored: previews are looked up when played."""
 
     __tablename__ = "external_artist"
 
@@ -96,6 +114,23 @@ class ExternalArtist(Base):
     top_tracks: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
     info_fetched_at: Mapped[datetime | None]
     info_error: Mapped[str | None]
+    # Wikipedia (see services/biography.py)
+    wiki_mbid: Mapped[str | None]  # the MusicBrainz artist id the article was looked up for
+    wiki_url: Mapped[str | None]
+    wiki_biography: Mapped[str | None]
+    wiki_fetched_at: Mapped[datetime | None]  # also when there is no article
+    wiki_error: Mapped[str | None]
+    # ListenBrainz (see services/discoveries.py)
+    lb_mbid: Mapped[str | None]  # the MusicBrainz artist id it was asked about
+    lb_similar: Mapped[list[dict[str, Any]]] = mapped_column(  # [{name, mbid}]
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    # [{title, mbid, listeners, playcount}], most popular first
+    lb_top_tracks: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    lb_fetched_at: Mapped[datetime | None]
+    lb_error: Mapped[str | None]
     # Picture (same as ArtistInfo)
     picture_source: Mapped[str | None]
     picture_page_url: Mapped[str | None]

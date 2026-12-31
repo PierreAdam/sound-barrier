@@ -23,6 +23,7 @@ from app.library_manager import (
 )
 from app.library_manager import status as library_state
 from app.library_manager.imports import ImportManager, ImportRequestError
+from app.library_manager.tagger import TaggerError
 from app.models import ImportJob, ImportTask, MusicFolder
 from app.services import music_folders, server_settings
 from app.services.maintenance import Maintenance
@@ -585,7 +586,10 @@ async def forget_missing(request: Request, _: AdminCaller, session: DbSession) -
     """Removes from the tagger's database the entries whose file no longer exists."""
     folder = await _library_folder(session)
     manager = _imports(request)
-    removed = await manager.call_tagger(manager.tagger.forget_missing, Path(folder.path))
+    try:
+        removed = await manager.call_tagger(manager.tagger.forget_missing, Path(folder.path))
+    except TaggerError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from None
     return ForgetMissingOut(removed=removed)
 
 

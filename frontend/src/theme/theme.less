@@ -429,6 +429,11 @@ a {
     background: color-mix(in srgb, @color-text-muted 18%, transparent);
     color: @color-text-muted;
   }
+
+  &--warning {
+    background: color-mix(in srgb, @color-warning 18%, transparent);
+    color: @color-warning;
+  }
 }
 
 .slider {
@@ -2409,6 +2414,194 @@ a {
   }
 }
 
+// Settings: the sections of a tab over the whole width, side by side when they fit.
+.settings-grid {
+  container: settings / inline-size;
+  display: grid;
+  // Two columns at most: a third one would stay empty next to the full-width sections.
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, max(440px, calc((100% - @space-5) / 2))), 1fr)
+  );
+  gap: @space-5;
+
+  > .settings-section {
+    min-width: 0;
+    max-width: none;
+  }
+
+  > .settings-section--full,
+  > .settings-grid__intro,
+  > .text-error {
+    grid-column: 1 / -1;
+  }
+}
+
+// My account: what players are and the form to add one, next to the list of players.
+.players-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: @space-4 @space-6;
+  align-items: start;
+
+  @container settings (min-width: 940px) {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+
+  &__about {
+    display: flex;
+    flex-direction: column;
+    gap: @space-3;
+    min-width: 0;
+  }
+}
+
+// Settings, My account: a row per setting, its control on the right.
+.setting-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: @space-4;
+  margin: 0;
+  padding: @space-3 0;
+  border: 0;
+  border-top: 1px solid @color-border;
+
+  > .segmented {
+    flex: none;
+    align-self: center;
+  }
+
+  &__text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  &__label {
+    padding: 0;
+    color: @color-text;
+  }
+
+  &__select {
+    flex: none;
+    width: 190px;
+  }
+
+  @media (max-width: @breakpoint-narrow) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: @space-2;
+
+    > .segmented {
+      align-self: flex-start;
+    }
+
+    .setting-row__select,
+    .setting-row__field {
+      width: 100%;
+    }
+
+    &.setting-row--switch {
+      flex-direction: row;
+      align-items: center;
+    }
+  }
+
+  // The control when it is not a select.
+  &__control {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: @space-2;
+
+    .slider {
+      width: 200px;
+    }
+  }
+
+  &__field {
+    width: min(100%, 280px);
+  }
+
+  &--end {
+    justify-content: flex-end;
+  }
+
+  // A switch: the box stays beside its text on a phone.
+  &--switch {
+    cursor: pointer;
+
+    input {
+      flex: none;
+      accent-color: @color-accent;
+    }
+  }
+
+  // Several providers at once.
+  &--several {
+    flex-direction: column;
+    align-items: stretch;
+    gap: @space-2;
+
+    > .setting-row__label {
+      float: left; // a legend inside the row, not on its border
+    }
+  }
+
+  &__choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: @space-2 @space-4;
+    clear: both;
+  }
+}
+
+// A provider's account (<details>): its name and state, unfolded to get and enter the key.
+.fold {
+  border-top: 1px solid @color-border;
+
+  &__summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: @space-2 @space-3;
+    padding: @space-3 0;
+    cursor: pointer;
+    list-style: none;
+
+    &::-webkit-details-marker {
+      display: none;
+    }
+  }
+
+  &__chevron {
+    display: flex;
+    flex: none;
+    transform: rotate(-90deg);
+    transition: transform @transition;
+  }
+
+  &[open] &__chevron {
+    transform: none;
+  }
+
+  &__uses {
+    margin-left: auto;
+    font-size: @font-size-sm;
+  }
+
+  &__body {
+    padding: 0 0 @space-4 @space-6;
+  }
+}
+
 .text-warning {
   color: @color-warning;
 }
@@ -2709,21 +2902,6 @@ select.field__input {
 }
 
 // My account, "Players"
-.players-table {
-  &__note {
-    font-size: @font-size-xs;
-  }
-
-  &__rename {
-    display: flex;
-    gap: @space-2;
-
-    .field__input {
-      width: 200px;
-    }
-  }
-}
-
 .players-create {
   display: flex;
   flex-wrap: wrap;
@@ -3471,18 +3649,6 @@ select.field__input {
 
   &__tags {
     font-size: @font-size-sm;
-  }
-}
-
-// Settings → External services: the Audible switch and its store.
-.external-lookup {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: @space-3;
-
-  &__region {
-    width: auto;
   }
 }
 
@@ -5090,6 +5256,12 @@ select.field__input {
 }
 
 // Settings: a podcasts / audiobooks folder with its switch.
+.spoken-folders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: @space-3 @space-5;
+}
+
 .spoken-settings {
   padding-top: @space-3;
   border-top: 1px solid @color-border;

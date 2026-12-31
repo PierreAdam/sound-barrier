@@ -22,7 +22,7 @@ export function PluginsSection() {
   }, []);
 
   return (
-    <section className="settings-section settings-section--wide">
+    <section className="settings-section settings-section--full">
       <h2 className="settings-section__title">Album search</h2>
       {error && <p className="text-error">{error}</p>}
       {!plugins && !error && <p className="text-muted">Loading…</p>}

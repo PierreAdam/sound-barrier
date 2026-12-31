@@ -9,6 +9,14 @@ from sqlalchemy.ext.asyncio import (
 )
 
 
+async def release(session: AsyncSession) -> None:
+    """Gives the session's connection back to the pool, to call before something slow (a web
+    lookup): a few of them would otherwise take every connection, and stop the whole server.
+    What was done so far is committed; the objects loaded stay usable, and the next query
+    takes a connection again."""
+    await session.commit()
+
+
 class Database:
     def __init__(self, url: str) -> None:
         self.engine: AsyncEngine = create_async_engine(url, pool_pre_ping=True)

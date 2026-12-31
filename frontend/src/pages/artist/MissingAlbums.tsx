@@ -106,7 +106,7 @@ export function MissingAlbums({
     return (
       <div className="empty-state">
         <p className="text-muted">
-          MusicBrainz lookups are turned off.
+          Missing albums are turned off.
           {admin && (
             <>
               {" "}

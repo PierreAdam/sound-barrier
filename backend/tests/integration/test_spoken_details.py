@@ -14,7 +14,7 @@ from app.core.db import Database
 from app.models import ServerSetting
 from app.services import server_settings
 from tests.audio import make_track
-from tests.integration.conftest import SubsonicUser, signed_in
+from tests.integration.conftest import SubsonicUser, fake_web, signed_in
 from tests.integration.test_manage import wait_scans
 
 pytestmark = pytest.mark.integration
@@ -238,7 +238,7 @@ async def test_audible_lookup(app: FastAPI, admin: SubsonicUser, user: SubsonicU
         return httpx.Response(404)
 
     real = app.state.http
-    app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    app.state.http = fake_web(app, handle)
     try:
         async with signed_in(app, user) as web:
             assert (

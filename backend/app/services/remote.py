@@ -88,6 +88,9 @@ class Member:
     state: dict[str, Any] | None = None  # target: its last reported state
     queue: dict[str, Any] | None = None  # target: its last reported queue
     watching: str | None = None  # remote: the target whose queue it gets
+    # Web UI tabs: the web session they are signed in with, and what ends the connection.
+    session_id: uuid.UUID | None = None
+    revoke: Callable[[], None] | None = None
 
 
 def as_object(value: object) -> dict[str, Any] | None:
@@ -107,6 +110,21 @@ class RemoteHub:
         member = Member(user_id, send, kind=kind if kind in KINDS else "browser")
         self._members.setdefault(user_id, []).append(member)
         return member
+
+    def sign_out(
+        self,
+        user_id: uuid.UUID,
+        *,
+        only: uuid.UUID | None = None,
+        keep: uuid.UUID | None = None,
+    ) -> None:
+        """Ends the user's connections: those of the web session `only`, or all of them but
+        `keep`'s."""
+        for member in list(self._members.get(user_id, [])):
+            if member.revoke is None or member.session_id == keep:
+                continue
+            if only is None or member.session_id == only:
+                member.revoke()
 
     async def leave(self, member: Member) -> None:
         members = self._members.get(member.user_id, [])

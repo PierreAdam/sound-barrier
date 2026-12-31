@@ -13,11 +13,12 @@ from httpx import AsyncClient
 from sqlalchemy import delete, select
 
 from app.core.db import Database
+from app.external import musicbrainz
 from app.models import Artist, ArtistInfo, ServerSetting
 from app.scanner.scanner import run_scan
 from app.services import server_settings
 from tests.audio import COVER_JPG, album_tracks, make_track
-from tests.integration.conftest import SubsonicUser, signed_in
+from tests.integration.conftest import ALL_LASTFM, SubsonicUser, fake_web, signed_in
 
 pytestmark = pytest.mark.integration
 
@@ -113,10 +114,13 @@ def _deezer_search(query: str) -> dict[str, Any]:
 
 
 @pytest.fixture
-async def services(app: FastAPI, db: Database) -> AsyncIterator[FakeServices]:
+async def services(
+    app: FastAPI, db: Database, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[FakeServices]:
+    monkeypatch.setattr(musicbrainz.LIMITER, "interval", 0)
     fake = FakeServices()
     real = app.state.http
-    app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(fake.handle))
+    app.state.http = fake_web(app, fake.handle)
     yield fake
     await app.state.http.aclose()
     app.state.http = real
@@ -151,7 +155,16 @@ async def test_settings_keep_the_key_secret(
     async with signed_in(app, admin) as client:
         initial = (await client.get("/api/external/settings")).json()
         assert (initial["lastfmKeySet"], initial["pictureSource"]) == (False, "deezer")
-        assert [s["id"] for s in initial["pictureSources"]] == ["none", "deezer", "fanarttv"]
+        assert (initial["biographySource"], initial["similarSource"]) == (
+            "wikipedia",
+            "listenbrainz",
+        )
+        for unknown in ({"pictureSource": "x"}, {"audibleRegion": "x"}):
+            refused = await client.put("/api/external/settings", json=unknown)
+            assert refused.status_code == 400
+        for unknown in ({"biographySource": "deezer"}, {"coverSources": ["x"]}):
+            refused = await client.put("/api/external/settings", json=unknown)
+            assert refused.status_code == 422
 
         refused = await client.put("/api/external/settings", json={"lastfmKey": "wrong"})
         assert refused.status_code == 400
@@ -184,7 +197,7 @@ async def test_artist_info_and_picture(
         assert info["picture"]["pageUrl"] == "https://www.deezer.com/artist/1"
 
     async with signed_in(app, admin) as web:
-        await web.put("/api/external/settings", json={"lastfmKey": GOOD_KEY})
+        await web.put("/api/external/settings", json=ALL_LASTFM | {"lastfmKey": GOOD_KEY})
     async with signed_in(app, user) as web:
         info = (await web.get(f"/api/artists/{dethklok}/info")).json()
         assert info["summary"] == "The heaviest band."  # HTML and the Last.fm link removed
@@ -256,14 +269,15 @@ async def test_fanart_pictures(
     async with db.session() as session:
         artist_id = str(await session.scalar(select(Artist.id).where(Artist.name == "Dethklok")))
     async with signed_in(app, admin) as web:
-        needs_key = await web.put("/api/external/settings", json={"pictureSource": "fanarttv"})
-        assert needs_key.status_code == 400  # no key yet
+        # Chosen before its key is set: nothing is asked, and nothing is remembered as missing.
+        chosen = await web.put("/api/external/settings", json={"pictureSource": "fanarttv"})
+        assert chosen.status_code == 200
+        assert (await web.get(f"/api/artists/{artist_id}/info")).json()["picture"] is None
+        assert services.count("webservice.fanart.tv") == services.count("api.deezer.com") == 0
         assert (
             await web.put("/api/external/settings", json={"fanartKey": "wrong"})
         ).status_code == 400
-        saved = await web.put(
-            "/api/external/settings", json={"fanartKey": FANART_KEY, "pictureSource": "fanarttv"}
-        )
+        saved = await web.put("/api/external/settings", json={"fanartKey": FANART_KEY})
         assert (saved.json()["fanartKeySet"], saved.json()["pictureSource"]) == (True, "fanarttv")
         assert FANART_KEY not in saved.text
 
@@ -283,7 +297,7 @@ async def test_album_info_and_similar_songs(
     dethklok: str,
 ) -> None:
     async with signed_in(app, admin) as web:
-        await web.put("/api/external/settings", json={"lastfmKey": GOOD_KEY})
+        await web.put("/api/external/settings", json=ALL_LASTFM | {"lastfmKey": GOOD_KEY})
 
     async def call(endpoint: str, **params: str) -> dict[str, Any]:
         response = await client.get(f"/rest/{endpoint}", params=user.params(**params))

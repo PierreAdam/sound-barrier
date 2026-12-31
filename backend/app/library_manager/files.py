@@ -1,7 +1,10 @@
 """File-system helpers for library management. Blocking: call them in a thread."""
 
+import logging
 import os
 import re
+import shutil
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -9,6 +12,8 @@ from pathlib import Path
 from app.library_manager.tagger import ItemInfo
 from app.scanner.formats import AUDIO_CONTENT_TYPES, IMAGE_CONTENT_TYPES, suffix_of
 from app.scanner.tags import read_audio_file
+
+logger = logging.getLogger(__name__)
 
 # Files that may stay in an album folder once its songs are deleted; the folder is then
 # removed with them. Anything else (unknown files, subfolders) keeps the folder.
@@ -107,6 +112,50 @@ def list_folder(folder: Path) -> list[FolderEntry]:
                 )
             )
     return entries
+
+
+def audio_files(root: Path) -> Iterator[Path]:
+    """Every audio file below `root`, found as you go (`next(...)`: is there any?)."""
+    for current, dirs, names in os.walk(root):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        yield from (Path(current) / name for name in names if is_audio(Path(name)))
+
+
+def transfer(source: Path, target: Path, *, move: bool) -> None:
+    """Copies or moves a file. `target` only ever appears complete: on a failure (disk
+    full, share gone) it does not exist and `source` is untouched."""
+    if move:
+        try:
+            source.rename(target)
+            return
+        except OSError:
+            pass  # another disk: copied, then deleted
+    partial = target.with_name(".importing.part")
+    try:
+        shutil.copy2(source, partial)
+        partial.replace(target)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+    if move:
+        try:
+            source.unlink()
+        except OSError:
+            target.unlink(missing_ok=True)
+            raise
+
+
+def undo_transfers(done: list[tuple[Path, Path]], *, move: bool) -> None:
+    """After a failure: the (source, target) already transferred go back (`move`), or their
+    copies go. One that cannot be undone does not stop the others."""
+    for source, target in reversed(done):
+        try:
+            if move:
+                transfer(target, source, move=True)
+            else:
+                target.unlink(missing_ok=True)
+        except OSError as error:
+            logger.warning("Cannot undo %s -> %s: %s", source, target, error)
 
 
 def find_album_folders(root: Path) -> list[Path]:

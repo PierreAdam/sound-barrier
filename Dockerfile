@@ -26,7 +26,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/pyproject.toml backend/alembic.ini ./
 COPY backend/alembic/ ./alembic/
 COPY backend/app/ ./app/
-RUN pip install --no-cache-dir --no-deps . && rm -rf build
+# pip is not needed at run time, and the libraries it bundles get their own CVEs.
+RUN pip install --no-cache-dir --no-deps . && rm -rf build && pip uninstall -y --root-user-action=ignore pip
 COPY --from=web /src/dist/ ./web/
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 

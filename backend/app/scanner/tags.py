@@ -22,6 +22,8 @@ from mutagen.flac import Picture
 from mutagen.id3 import ID3
 from mutagen.mp4 import MP4Cover, MP4Tags
 
+from app.core.text import without_control
+
 logger = logging.getLogger(__name__)
 
 type RawTags = dict[str, list[str]]
@@ -164,7 +166,11 @@ def _add(raw: RawTags, key: str, values: Any) -> None:
         values = [values]
     for value in values:
         text = value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value)
-        raw.setdefault(key, []).append(text)
+        # NUL separates the values of a tag (some taggers write it where the format has
+        # its own way for several values).
+        raw.setdefault(without_control(key), []).extend(
+            without_control(part) for part in text.split("\0")
+        )
 
 
 def _raw_id3(tags: ID3) -> tuple[RawTags, bool]:
@@ -404,13 +410,18 @@ def _number_pair(value: str | None) -> tuple[int | None, int | None]:
     return _int(number), _int(total)
 
 
+_MAX_INT = 32767  # track, disc and bpm are stored as SMALLINT
+
+
 def _int(value: str | None) -> int | None:
+    """None for what is not a number, or not a believable one (a date as track number)."""
     if not value:
         return None
     try:
-        return int(float(value.strip()))
-    except ValueError:
+        number = int(float(value.strip()))
+    except (ValueError, OverflowError):  # "inf" overflows
         return None
+    return number if 0 <= number <= _MAX_INT else None
 
 
 def _float(value: str | None) -> float | None:
@@ -578,7 +589,7 @@ def _chapters(audio: Any, duration_ms: int) -> list[Chapter]:
     starts: dict[int, str] = {}
     for start, title in sorted(found):
         if 0 <= start < max(duration_ms, 1):
-            starts.setdefault(start, title.strip())
+            starts.setdefault(start, without_control(title).strip())
     if len(starts) < 2:
         return []
     return [
@@ -591,18 +602,18 @@ def read_audio_file(path: Path) -> AudioFile | None:
     """Returns None when the file is not a readable audio file."""
     try:
         audio: Any = mutagen.File(path)
-    except Exception as error:
+        if audio is None:
+            return None
+        raw, has_picture = _raw_tags(audio)
+        info = _audio_info(audio, path.stat().st_size)
+        return AudioFile(
+            tags=build_track_tags(raw, has_picture=has_picture),
+            info=info,
+            chapters=_chapters(audio, info.duration_ms),
+        )
+    except Exception as error:  # damaged, or gone since it was listed
         logger.warning("Cannot read %s: %s", path, error)
         return None
-    if audio is None:
-        return None
-    raw, has_picture = _raw_tags(audio)
-    info = _audio_info(audio, path.stat().st_size)
-    return AudioFile(
-        tags=build_track_tags(raw, has_picture=has_picture),
-        info=info,
-        chapters=_chapters(audio, info.duration_ms),
-    )
 
 
 # --- embedded pictures ----------------------------------------------------

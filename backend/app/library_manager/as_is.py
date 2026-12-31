@@ -4,10 +4,9 @@ Used until beets is integrated, and as the "import as-is" choice. Files are plac
 the default beets path template: `<album artist>/<album>/<track> - <title>.<ext>`.
 """
 
-import shutil
 from pathlib import Path
 
-from app.library_manager.files import is_audio, safe_component
+from app.library_manager.files import is_audio, safe_component, transfer, undo_transfers
 from app.library_manager.tagger import (
     Candidate,
     Identification,
@@ -93,19 +92,24 @@ class AsIsTagger(Tagger):
             return [Path(item.path) for item in items]  # no database of its own to fill
         steps = plan(items, library_root)
 
-        transfer = shutil.copy2 if options.mode is ImportMode.COPY else shutil.move
-        done: list[Path] = []
-        for source, target in steps:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            transfer(source, target)
-            done.append(target)
-
-        # Folder images come along (cover.jpg...).
-        album_dir = steps[0][1].parent
-        for source_dir in {Path(item.path).parent for item in items}:
-            for extra in source_dir.iterdir():
-                if extra.is_file() and suffix_of(extra.name) in IMAGE_CONTENT_TYPES:
-                    target = album_dir / extra.name
-                    if not target.exists():
-                        transfer(extra, target)
-        return done
+        move = options.mode is ImportMode.MOVE
+        done: list[tuple[Path, Path]] = []
+        try:
+            for source, target in steps:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                transfer(source, target, move=move)
+                done.append((source, target))
+            # Folder images come along (cover.jpg...).
+            album_dir = steps[0][1].parent
+            for source_dir in {Path(item.path).parent for item in items}:
+                for extra in list(source_dir.iterdir()):
+                    if extra.is_file() and suffix_of(extra.name) in IMAGE_CONTENT_TYPES:
+                        target = album_dir / extra.name
+                        if not target.exists():
+                            transfer(extra, target, move=move)
+                            done.append((extra, target))
+        except Exception:
+            # Half an album in the library would refuse the next try ("already there").
+            undo_transfers(done, move=move)
+            raise
+        return [target for _, target in steps]

@@ -188,3 +188,29 @@ async def test_server_targets_are_listed_with_their_kind() -> None:
     ]
     await hub.handle(phone, {"type": "command", "target": server.id, "command": {"name": "undo"}})
     assert commands.last == {"type": "command", "command": {"name": "undo"}}
+
+
+def test_signing_out_ends_the_right_connections() -> None:
+    hub = RemoteHub()
+    user, other = uuid.uuid4(), uuid.uuid4()
+    here, there = uuid.uuid4(), uuid.uuid4()
+    ended: list[str] = []
+
+    def tab(owner: uuid.UUID, session: uuid.UUID, name: str) -> None:
+        member, _ = _join(hub, owner)
+        member.session_id = session
+        member.revoke = lambda: ended.append(name)
+
+    tab(user, here, "here")
+    tab(user, there, "there")
+    tab(other, uuid.uuid4(), "other")
+    _join(hub, user)  # a server player: not a web session
+
+    hub.sign_out(user, only=here)
+    assert ended == ["here"]
+    ended.clear()
+    hub.sign_out(user, keep=here)
+    assert ended == ["there"]
+    ended.clear()
+    hub.sign_out(user)
+    assert ended == ["here", "there"]

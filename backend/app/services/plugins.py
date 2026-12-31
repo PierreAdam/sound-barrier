@@ -10,6 +10,7 @@ import httpx
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db import release
 from app.models import ServerSetting
 from app.plugins import PLUGINS
 from app.plugins.base import AlbumLink, LinkProvider, Plugin, PluginContext, WantedAlbum
@@ -64,8 +65,8 @@ async def save(
     *,
     refresh: bool = False,
 ) -> tuple[PluginState, list[str]]:
-    """Validates (PluginSettingsError) and stores the settings; returns the plugin's
-    warnings. The caller commits."""
+    """Validates (PluginSettingsError) and stores the settings (committed: the plugin may
+    then look things up online); returns the plugin's warnings."""
     before = await get(session, plugin)
     validated = plugin.validate(settings)
     value = {"enabled": enabled, "settings": validated}
@@ -73,6 +74,7 @@ async def save(
     await session.execute(
         statement.on_conflict_do_update(index_elements=[ServerSetting.key], set_={"value": value})
     )
+    await release(session)
     warnings = await plugin.saved(before.settings, validated, plugin_context, refresh=refresh)
     return PluginState(plugin, enabled, validated), warnings
 

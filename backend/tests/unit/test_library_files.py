@@ -3,6 +3,9 @@ from pathlib import Path
 import pytest
 
 from app.library_manager import files
+from app.library_manager.as_is import AsIsTagger
+from app.library_manager.tagger import ImportMode, ImportOptions
+from tests.audio import album_tracks
 
 
 def test_safe_component() -> None:
@@ -54,3 +57,58 @@ def test_remove_emptied_folder_keeps_unknown_files(tmp_path: Path) -> None:
     (album / "booklet.pdf").write_bytes(b"x")
     assert files.remove_emptied_folder(album, tmp_path) == []
     assert (album / "booklet.pdf").exists()
+
+
+def _full_disk(source: Path, target: Path) -> None:
+    target.write_bytes(source.read_bytes()[:3])
+    raise OSError("No space left on device")
+
+
+def test_failed_copy_leaves_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source, target = tmp_path / "a.mp3", tmp_path / "library" / "b.mp3"
+    source.write_bytes(b"content")
+    target.parent.mkdir()
+    monkeypatch.setattr("app.library_manager.files.shutil.copy2", _full_disk)
+    with pytest.raises(OSError):
+        files.transfer(source, target, move=False)
+    assert list(target.parent.iterdir()) == []
+    assert source.read_bytes() == b"content"
+
+
+def test_move_to_another_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def another_disk(*_: object) -> None:
+        raise OSError("Invalid cross-device link")
+
+    source, target = tmp_path / "a.mp3", tmp_path / "b.mp3"
+    source.write_bytes(b"content")
+    monkeypatch.setattr(Path, "rename", another_disk)
+    files.transfer(source, target, move=True)
+    assert not source.exists() and target.read_bytes() == b"content"
+    files.undo_transfers([(source, target)], move=True)
+    assert source.read_bytes() == b"content" and not target.exists()
+
+
+@pytest.mark.parametrize("mode", [ImportMode.COPY, ImportMode.MOVE])
+def test_failed_as_is_import_can_be_tried_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: ImportMode
+) -> None:
+    sources = album_tracks(tmp_path / "inbox", "Band", "Album", 3)
+    library = tmp_path / "library"
+    items = files.read_items(sources[0].parent)
+    options = ImportOptions(mode=mode)
+    real, calls = files.transfer, 0
+
+    def fails_at_the_third(source: Path, target: Path, *, move: bool) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            raise OSError("No space left on device")
+        real(source, target, move=move)
+
+    with monkeypatch.context() as patched:
+        patched.setattr("app.library_manager.as_is.transfer", fails_at_the_third)
+        with pytest.raises(OSError):
+            AsIsTagger().apply(items, None, library, options)
+    assert all(s.exists() for s in sources)
+    assert list(files.audio_files(library)) == []
+    assert len(AsIsTagger().apply(items, None, library, options)) == 3

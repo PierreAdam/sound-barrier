@@ -17,6 +17,7 @@ export function PlaylistPage() {
   const { data, error, loading } = useSubsonic("getPlaylist", { id });
   const [renaming, setRenaming] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const playlist = data?.playlist;
   const songs = playlist?.entry ?? [];
   const tracks = songs.map(songToTrack);
@@ -28,11 +29,14 @@ export function PlaylistPage() {
 
   async function change(action: () => Promise<unknown>) {
     setProblem(null);
+    setBusy(true);
     try {
       await action();
       invalidateSubsonicCache();
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -151,6 +155,8 @@ export function PlaylistPage() {
                       className="icon-button tracks__action"
                       type="button"
                       title="Remove from the playlist"
+                      // Songs are removed by position: wait for the list to be up to date.
+                      disabled={busy || loading}
                       aria-label={`Remove ${song.title} from the playlist`}
                       onClick={() => void change(() => client.call("updatePlaylist", { playlistId: playlist.id, songIndexToRemove: index }))}
                     >

@@ -15,6 +15,7 @@ from app.external import create_client
 from app.library_manager import get_tagger
 from app.library_manager.imports import ImportManager
 from app.services import about, first_start, users
+from app.services.listens import ListenReporter
 from app.services.maintenance import LibraryRoot, Maintenance
 from app.services.new_releases import DiscographySync
 from app.services.remote import RemoteHub
@@ -56,6 +57,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.maintenance = maintenance = Maintenance(
             db, imports, settings.data_dir, settings.beets_dir or settings.data_dir / "beets"
         )
+        app.state.listen_reporter = listen_reporter = ListenReporter(
+            db, app.state.cipher, http=lambda: app.state.http
+        )
+        if settings.scheduler:
+            listen_reporter.start()
         cleanups = None
         if settings.scheduler:
             cleanups = asyncio.create_task(
@@ -73,6 +79,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             scheduler.cancel()
         if cleanups is not None:
             cleanups.cancel()
+        await listen_reporter.stop()
         await discography_sync.stop()
         await imports.stop()
         await scans.stop()

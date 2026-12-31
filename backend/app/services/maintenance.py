@@ -20,6 +20,7 @@ from sqlalchemy import select
 
 from app.core.db import Database
 from app.library_manager.imports import ImportManager
+from app.library_manager.tagger import TaggerError
 from app.models import ArtistInfo
 from app.services import external_artist
 
@@ -125,9 +126,12 @@ class Maintenance:
             report.artist_pictures += external_pictures
             if library_root is not None:
                 tagger = self._imports.tagger
-                report.beets_missing = await self._imports.call_tagger(
-                    tagger.forget_missing, library_root
-                )
+                try:
+                    report.beets_missing = await self._imports.call_tagger(
+                        tagger.forget_missing, library_root
+                    )
+                except TaggerError as error:
+                    logger.warning("Missing files not cleaned up: %s", error)
             self.last_report = report
             logger.info("Cleanup done: %s", report)
             return report

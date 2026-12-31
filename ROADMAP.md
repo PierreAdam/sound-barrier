@@ -2,7 +2,8 @@
 
 Decisions taken on what is left to do (first written 2026-09-28, checked against the code
 2026-11-05). The design of what exists is in [ARCHITECTURE.md](ARCHITECTURE.md); this file
-tracks what is planned, in order. Released: 1.0.0 (2026-09-30), 2.0.0 (2026-10-06).
+tracks what is planned, in order. Released: 1.0.0 (2026-09-30), 2.0.0 (2026-10-06),
+2.1.0 (2026-12-31).
 
 ## Still to do
 
@@ -77,8 +78,7 @@ tracks what is planned, in order. Released: 1.0.0 (2026-09-30), 2.0.0 (2026-10-0
 2. ✅ **Lyrics**: `.lrc` files, the files' tags, then LRCLIB (cached in the data folder);
    `getLyrics`, `getLyricsBySongId` (OpenSubsonic `songLyrics`); in the web UI a "Now
    playing" view (player bar button or cover) with synced lyrics following the song
-   (click a line to jump there) and a frequency visualizer; a small visualizer can also
-   show in the player bar.
+   (click a line to jump there) and an optional visualizer (6.14).
 3. ✅ **Import page**: "Analyzing…" while the "In library" badges are computed; results
    kept a day (data folder) unless the folders or the library change.
 4. ✅ **Podcasts and audiobooks** (spec: [docs/specs/podcasts-audiobooks.md](docs/specs/podcasts-audiobooks.md)):
@@ -155,6 +155,9 @@ tracks what is planned, in order. Released: 1.0.0 (2026-09-30), 2.0.0 (2026-10-0
 13. ✅ **Lighter animations** (My account → Player, per browser): visualizers and lyrics
     drawn 20 times a second; lyrics no longer animate while paused. About → "Player
     diagnostics": the audio's recent events as a log.
+14. ✅ **Full-screen visualizer** (2.1; player bar button, style kept per browser): bars,
+    oscilloscope, spectrogram, ridgelines, LED matrix, and four WebGL scenes that follow the
+    music's intensity: lava lamp, storm, rainy window, rain street.
 
 ### 7. Discovery
 
@@ -172,6 +175,19 @@ tracks what is planned, in order. Released: 1.0.0 (2026-09-30), 2.0.0 (2026-10-0
    preview and their albums (a click opens Missing albums filtered to them). Greyed out,
    "Nothing more to discover here", when the library has the whole top 10. Remasters
    ("Zombie - 2025 Remastered") are the same song as the original.
+3. ✅ **Biographies from Wikipedia** (2026-12-31): Last.fm's API needs a paid Pro
+   subscription since December 2026, so it became optional (Settings says so). The article
+   is found through the artist's MusicBrainz id, never by name.
+4. ✅ **Listens reported to ListenBrainz** (2026-12-31): each user may connect their own
+   account (My account, off until then). Kept in the database until ListenBrainz has them, so
+   nothing is lost when it is unreachable. Not yet: what the server player plays (it does not
+   scrobble).
+5. ✅ **Top songs and similar artists from ListenBrainz** (2026-12-31), with the server's free
+   token (Settings), through the artist's MusicBrainz id. The similar artists come from the service ListenBrainz' own
+   pages use, which is experimental: it may change.
+6. ✅ **A provider per feature** (2026-12-31): Settings → External services lists the features,
+   each with its provider, then the accounts of the providers in use, folded. Only the chosen
+   provider is used. The Settings tabs use the whole width of the page.
 
 ## Maybe later
 

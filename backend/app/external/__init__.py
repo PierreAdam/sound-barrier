@@ -1,5 +1,6 @@
-"""Clients of external services (Last.fm, MusicBrainz, picture providers). Only artist
-names, album titles and MusicBrainz ids are sent; nothing about the users."""
+"""Clients of external services (Wikipedia, Last.fm, MusicBrainz, picture providers). Only artist
+names, album titles and MusicBrainz ids are sent; nothing about the users, except the listens
+of those who ask to have them reported to ListenBrainz (services/listens.py)."""
 
 import httpx
 

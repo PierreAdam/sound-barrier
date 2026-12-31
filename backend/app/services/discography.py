@@ -24,6 +24,8 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import PasswordCipher
+from app.core.db import release
+from app.core.files import write_atomic
 from app.core.text import normalize, song_title, title_key
 from app.external import ExternalServiceError, musicbrainz
 from app.external import covers as sources
@@ -126,6 +128,14 @@ async def _refresh(row: ArtistInfo, artist: Artist, http: httpx.AsyncClient, now
     row.discography_fetched_at = now
 
 
+async def ensure_searched(
+    row: ArtistInfo, artist: Artist, http: httpx.AsyncClient, now: datetime
+) -> None:
+    """Looks the artist up if it never was (or failed a while ago), for its biography."""
+    if row.discography_fetched_at is None or (row.discography_error and is_stale(row, now)):
+        await _refresh(row, artist, http, now)
+
+
 async def _resolve_releases(
     row: ArtistInfo, albums: Sequence[Album], http: httpx.AsyncClient
 ) -> None:
@@ -141,11 +151,11 @@ async def _resolve_releases(
     if not todo:
         return
     found = dict(row.release_groups)
-    for release in todo:
+    for mbid in todo:
         try:
-            found[release] = await musicbrainz.release_group_of(http, release)
+            found[mbid] = await musicbrainz.release_group_of(http, mbid)
         except ExternalServiceError as error:
-            logger.warning("MusicBrainz, release %s: %s", release, error)
+            logger.warning("MusicBrainz, release %s: %s", mbid, error)
             break
     row.release_groups = found  # a new dict: JSONB changes are not tracked in place
 
@@ -245,8 +255,10 @@ async def ensure_fresh(
     wanted, _ = _wanted_mbid(row, artist)
     changed = wanted is not None and wanted != row.discography_mbid
     if refresh or changed or is_stale(row, now):
+        await release(session)
         await _refresh(row, artist, http, now)
     if row.discography:
+        await release(session)
         await _resolve_releases(row, albums, http)
     await session.flush()
     return row
@@ -312,6 +324,7 @@ async def candidates(
     artist = await session.get(Artist, artist_id)
     if artist is None or artist.missing_since is not None:
         return None
+    await release(session)
     return await musicbrainz.search_artists(http, (query or "").strip() or artist.name)
 
 
@@ -324,8 +337,10 @@ async def link(
     artist = await session.get(Artist, artist_id)
     if artist is None or artist.missing_since is not None:
         return False
-    if mbid is not None and await musicbrainz.lookup_artist(http, mbid) is None:
-        raise UnknownMusicBrainzArtistError(mbid)
+    if mbid is not None:
+        await release(session)
+        if await musicbrainz.lookup_artist(http, mbid) is None:
+            raise UnknownMusicBrainzArtistError(mbid)
     row = await artist_info.info_row(session, artist_id)
     row.mbz_artist_id_override = mbid
     row.discography_fetched_at = None  # fetched again for the new id
@@ -422,12 +437,9 @@ def _cached_cover(covers_dir: Path, group: str) -> _CachedCover | None:
 
 def _store_cover(covers_dir: Path, group: str, image: tuple[bytes, str] | None) -> _CachedCover:
     """Writes the cover, or a marker saying that there is none."""
-    covers_dir.mkdir(parents=True, exist_ok=True)
     suffix = _COVER_TYPES.get(image[1]) if image else None
     path = covers_dir / f"{group}{suffix or _NO_COVER}"
-    temporary = path.with_suffix(".tmp")
-    temporary.write_bytes(image[0] if image and suffix else b"")
-    temporary.replace(path)
+    write_atomic(path, image[0] if image and suffix else b"")
     return _CachedCover(path, image[1]) if image and suffix else _CachedCover(None)
 
 
@@ -500,9 +512,14 @@ async def release_group_cover(
     cached = await asyncio.to_thread(_cached_cover, covers_dir, group)
     if cached is None:
         settings = await server_settings.get_external_services(session)
+        if not settings.cover_sources:
+            return None  # not "no cover": looked for once a source is chosen
         context = sources.CoverContext(
-            release_group_id=group, keys=artist_info.api_keys(settings, cipher)
+            release_group_id=group,
+            keys=artist_info.api_keys(settings, cipher),
+            sources=settings.cover_sources,
         )
+        await release(session)
         cached = await _fetch_cover(http, artist, title, context, covers_dir)
     if cached is None or cached.path is None:
         return None

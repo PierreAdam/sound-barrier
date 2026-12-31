@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router-dom";
 
-import type { SimilarArtist } from "../../api/native";
+import type { Biography, Credit, SimilarArtist } from "../../api/native";
 
 /** The page of a similar artist: in the library, or outside it (by name and mbid). */
 export function similarArtistUrl(similar: SimilarArtist): string {
@@ -11,29 +11,30 @@ export function similarArtistUrl(similar: SimilarArtist): string {
 }
 
 /**
- * "About <artist>": Last.fm biography (summary, "Read more"), similar artists and the
- * picture, for artists of the library and outside it alike.
+ * "About <artist>": biography (Wikipedia or Last.fm: summary, "Read more"), similar artists
+ * and the picture, for artists of the library and outside it alike.
  */
 export function AboutPanel({
   name,
-  summary,
-  biography,
+  about,
   similar,
-  lastfmUrl,
+  similarCredit,
   picture,
   actions,
+  hint,
   footer,
 }: {
   name: string;
-  summary: string | null;
-  biography: string | null;
+  about: Biography;
   similar: SimilarArtist[];
-  lastfmUrl: string | null;
+  similarCredit: Credit | null;
   picture: ReactNode;
   actions?: ReactNode; // in the header (e.g. Refresh)
+  hint?: ReactNode; // when there is no biography: what to do about it
   footer?: ReactNode; // below (e.g. the last fetching error)
 }) {
   const [expanded, setExpanded] = useState(false);
+  const { summary, biography, biographySource, biographyUrl } = about;
   const hasMore = Boolean(biography && biography !== summary);
   const text = expanded && biography ? biography : (summary ?? biography);
 
@@ -52,7 +53,7 @@ export function AboutPanel({
               ))}
             </div>
           ) : (
-            <p className="text-muted">Last.fm has no biography for this artist.</p>
+            <p className="text-muted">No biography found for this artist.{hint && <> {hint}</>}</p>
           )}
           {hasMore && (
             <button className="button button--ghost biography__more" type="button" onClick={() => setExpanded((v) => !v)}>
@@ -82,13 +83,21 @@ export function AboutPanel({
               </ul>
             </div>
           )}
-          <p className="credit">
-            Biography and similar artists from <LastFmLink url={lastfmUrl} /> (user-contributed text,{" "}
-            <a className="link" href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">
-              CC BY-SA
-            </a>
-            ).
-          </p>
+          {text && (
+            <p className="credit">
+              Biography from {biographySource === "wikipedia" ? <WikipediaLink url={biographyUrl} /> : <CreditLink credit={{ source: "lastfm", url: biographyUrl }} />}{" "}
+              (user-contributed text,{" "}
+              <a className="link" href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">
+                CC BY-SA
+              </a>
+              ).
+            </p>
+          )}
+          {similar.length > 0 && similarCredit && (
+            <p className="credit">
+              Similar artists from <CreditLink credit={similarCredit} />.
+            </p>
+          )}
         </div>
         {picture}
       </div>
@@ -97,11 +106,22 @@ export function AboutPanel({
   );
 }
 
-export function LastFmLink({ url }: { url: string | null }) {
-  if (!url) return <>Last.fm</>;
+function WikipediaLink({ url }: { url: string | null }) {
+  if (!url) return <>Wikipedia</>;
   return (
     <a className="link" href={url} target="_blank" rel="noreferrer">
-      Last.fm
+      Wikipedia
+    </a>
+  );
+}
+
+export const creditName = (credit: Credit | null) => (credit?.source === "listenbrainz" ? "ListenBrainz" : "Last.fm");
+
+export function CreditLink({ credit }: { credit: Credit }) {
+  if (!credit.url) return <>{creditName(credit)}</>;
+  return (
+    <a className="link" href={credit.url} target="_blank" rel="noreferrer">
+      {creditName(credit)}
     </a>
   );
 }

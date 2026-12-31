@@ -49,7 +49,7 @@ export function TranscriptsSection() {
     <>
       <WorkersSection tokens={tokens} onChange={reload} />
       {error && <p className="text-error">{error}</p>}
-      <section className="settings-section settings-section--wide">
+      <section className="settings-section">
         <h2 className="settings-section__title">Transcribing now</h2>
         {working.length === 0 ? (
           <p className="text-muted">No worker is transcribing right now.</p>
@@ -135,7 +135,7 @@ function WorkersSection({ tokens, onChange }: { tokens: WorkerToken[]; onChange(
   }
 
   return (
-    <section className="settings-section settings-section--wide">
+    <section className="settings-section">
       <h2 className="settings-section__title">Transcription workers</h2>
       <p className="text-muted">
         Podcasts and audiobooks can get their text, shown like synced lyrics in "Now playing" and in the Subsonic apps.
@@ -265,7 +265,7 @@ function BooksSection({ books, onChange }: { books: TranscriptBook[]; onChange()
   const done = books.reduce((sum, b) => sum + b.done, 0);
 
   return (
-    <section className="settings-section settings-section--wide">
+    <section className="settings-section settings-section--full">
       <h2 className="settings-section__title">Podcasts and audiobooks</h2>
       {books.length === 0 ? (
         <p className="text-muted">No podcasts or audiobooks (turn them on in Settings → Library).</p>

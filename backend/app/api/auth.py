@@ -6,6 +6,7 @@ from app.api.deps import SESSION_COOKIE, ApiModel, CurrentCaller, DbSession, cip
 from app.core.crypto import constant_time_equals
 from app.core.throttle import LoginThrottle, client_address, minutes
 from app.services import users, web_sessions
+from app.services.remote import RemoteHub
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -65,6 +66,8 @@ async def logout(request: Request, response: Response, session: DbSession) -> No
     if found is not None:
         await web_sessions.close(session, found[0].id)
         await session.commit()
+        hub: RemoteHub = request.app.state.remote
+        hub.sign_out(found[1].id, only=found[0].id)
     response.delete_cookie(SESSION_COOKIE, path="/api")
 
 
@@ -91,3 +94,5 @@ async def change_own_password(
     except users.UserError as error:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(error)) from None
     await session.commit()
+    hub: RemoteHub = request.app.state.remote
+    hub.sign_out(caller.user.id, keep=caller.web_session.id)

@@ -1,5 +1,7 @@
 import os
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -60,3 +62,19 @@ def test_walk_targets(tmp_path: Path) -> None:
 def test_ancestors() -> None:
     assert ancestors("a/b/c") == ["", "a", "a/b"]
     assert ancestors("a") == [""]
+
+
+def test_names_that_are_not_text_are_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Linux file names are bytes: one in another encoding comes with a lone surrogate."""
+    _layout(tmp_path)
+    before = [d.path for d in walk(tmp_path)]
+    real_scandir = os.scandir
+
+    def scandir(path: Path) -> list[Any]:
+        bad = SimpleNamespace(name="caf\udce9", path=str(tmp_path / "caf\udce9"))
+        return [*real_scandir(path), bad]
+
+    monkeypatch.setattr("app.scanner.walker.os.scandir", scandir)
+    assert [d.path for d in walk(tmp_path)] == before

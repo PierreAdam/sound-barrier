@@ -32,7 +32,7 @@ const RUN = 7; // units: smaller drops stay where they are
 const BIGGEST = 30; // units
 const ABSORBS = 2.5; // units: the mist only gets taken in
 const DRIES = 5; // units: smaller drops dry up after their life
-const MOST = 2400; // drops at most on the pane
+export const MOST_DROPS = 2400; // at most on the pane
 
 export class RainOnGlass {
   drops: Drop[] = [];
@@ -42,6 +42,10 @@ export class RainOnGlass {
   private arriving = 0; // fractions of drops to land, carried over
   private misting = 0;
   private ids = 0;
+  // The pane cut in cells, to find the drops near another: the first drop of each cell and,
+  // per drop, the next one in its cell (-1: none). Kept from frame to frame.
+  private first = new Int32Array(0);
+  private readonly next = new Int32Array(MOST_DROPS);
 
   /** `random`: 0..1 (Math.random; a seeded one in tests). */
   constructor(private readonly random: () => number = Math.random) {}
@@ -72,7 +76,7 @@ export class RainOnGlass {
   }
 
   private add(x: number, y: number, r: number, parent = -1): void {
-    if (this.drops.length >= MOST) return;
+    if (this.drops.length >= MOST_DROPS) return;
     this.drops.push({
       id: this.ids++,
       x,
@@ -139,23 +143,31 @@ export class RainOnGlass {
     const u = this.unit;
     const size = 40 * u;
     const columns = Math.ceil(this.width / size) + 3;
-    const grid = new Map<number, Drop[]>();
-    const cell = (x: number, y: number) => (Math.floor(y / size) + 1) * columns + Math.floor(x / size) + 1;
-    for (const drop of this.drops) {
-      if (drop.dead) continue;
-      const key = cell(drop.x, drop.y);
-      const list = grid.get(key);
-      if (list) list.push(drop);
-      else grid.set(key, [drop]);
+    const cells = columns * (Math.ceil(this.height / size) + 6); // drops go a little past the edges
+    if (this.first.length < cells) this.first = new Int32Array(cells);
+    const { first, next, drops } = this;
+    first.fill(-1);
+    // From the last one: each cell then lists its drops in their order.
+    for (let i = drops.length - 1; i >= 0; i--) {
+      const drop = drops[i];
+      if (!drop || drop.dead) continue;
+      const cell = (Math.floor(drop.y / size) + 3) * columns + Math.floor(drop.x / size) + 1;
+      next[i] = first[cell] ?? -1;
+      first[cell] = i;
     }
-    for (const drop of this.drops) {
+    for (const drop of drops) {
       if (drop.dead || drop.r <= ABSORBS * u) continue;
       const cx = Math.floor(drop.x / size) + 1;
-      const cy = Math.floor(drop.y / size) + 1;
+      const cy = Math.floor(drop.y / size) + 3;
       for (let gy = cy - 1; gy <= cy + 1; gy++) {
+        const down = Math.max((gy - 3) * size - drop.y, drop.y - (gy - 2) * size); // to the nearest edge of the cell
+        if (down > drop.r * 1.7) continue; // out of reach (see below: 0.85 times two radii, the other's no bigger)
         for (let gx = cx - 1; gx <= cx + 1; gx++) {
-          for (const other of grid.get(gy * columns + gx) ?? []) {
-            if (other === drop || other.dead || other.r > drop.r) continue;
+          const across = Math.max((gx - 1) * size - drop.x, drop.x - gx * size);
+          if (across > drop.r * 1.7) continue;
+          for (let i = first[gy * columns + gx] ?? -1; i >= 0; i = next[i] ?? -1) {
+            const other = drops[i];
+            if (!other || other === drop || other.dead || other.r > drop.r) continue;
             if (other.parent === drop.id && other.age < 0.6) continue; // not its own fresh trail
             const reach = (drop.r + other.r) * 0.85;
             if ((other.x - drop.x) ** 2 + (other.y - drop.y) ** 2 > reach * reach) continue;

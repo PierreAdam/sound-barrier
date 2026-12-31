@@ -2,8 +2,12 @@
 
 - Quick scan (default): only files whose size or mtime changed are re-read.
 - Full scan: every file is re-read.
+- A file that cannot be read or stored is skipped (and tried again by the next scan): it
+  never stops the scan.
 - Files that disappear are soft-deleted (`missing_since`), never deleted, so user data
   survives. A music folder that cannot be accessed is skipped entirely.
+- An album whose songs all became another album (renamed, MusicBrainz ids added) hands its
+  stars, ratings and play counts over to it.
 - Derived data (album counters and artwork, album genres, missing albums / artists) is
   recomputed with SQL at the end of every scan, so it is always consistent.
 - A Postgres advisory lock ensures only one scan runs at a time, across processes.
@@ -12,6 +16,7 @@
 import asyncio
 import logging
 import uuid
+from collections import Counter
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -21,6 +26,7 @@ from typing import Any
 
 from sqlalchemy import Boolean, delete, func, literal_column, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import DBAPIError, StatementError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import Database
@@ -41,6 +47,7 @@ from app.models import (
 from app.scanner.formats import AUDIO_CONTENT_TYPES, COVER_FILE_NAMES, suffix_of
 from app.scanner.tags import AudioFile, read_audio_file
 from app.scanner.walker import DirectoryEntry, FileEntry, ancestors, is_within, walk, walk_targets
+from app.services import annotations
 
 logger = logging.getLogger(__name__)
 
@@ -128,8 +135,8 @@ class _Scope:
 class _FolderState:
     """What the database knows about one music folder before the scan."""
 
-    # path -> (id, size, mtime, missing_since)
-    songs: dict[str, tuple[uuid.UUID, int, datetime, datetime | None]]
+    # path -> (id, size, mtime, missing_since, album id)
+    songs: dict[str, tuple[uuid.UUID, int, datetime, datetime | None, uuid.UUID]]
     directories: dict[str, uuid.UUID]  # path -> id
     seen_songs: set[uuid.UUID] = field(default_factory=set[uuid.UUID])
     seen_directories: set[uuid.UUID] = field(default_factory=set[uuid.UUID])
@@ -160,6 +167,8 @@ class _ScanRun:
         self.genres: dict[str, uuid.UUID] = {}  # casefolded name -> id
         self.disc_titles: dict[uuid.UUID, dict[int, str]] = {}
         self.dirty_disc_titles: set[uuid.UUID] = set()
+        # Albums songs left during this scan -> the albums they are now in, with how many.
+        self.left_albums: dict[uuid.UUID, Counter[uuid.UUID]] = {}
 
     async def run(self) -> int:
         async with self.db.session() as session:
@@ -231,7 +240,7 @@ class _ScanRun:
         async with self.db.session() as session:
             state = await self._load_state(session, folder)
             state.scope = _Scope(targets) if targets is not None else None
-            present = sum(1 for _, _, _, missing in state.songs.values() if missing is None)
+            present = sum(1 for song in state.songs.values() if song[3] is None)
             if targets is None and present and not any(e.audio_files for e in entries):
                 # A folder with songs that suddenly looks empty is far more likely an
                 # unmounted / not-yet-ready drive than a deleted library: keep everything.
@@ -273,17 +282,24 @@ class _ScanRun:
                 for (directory, file), audio in zip(chunk, results, strict=True):
                     if audio is None:
                         continue
-                    song_id = await self._write_song(
-                        session, folder, directory_ids[directory.path], directory, file, audio
+                    await self._write_file(
+                        session,
+                        folder,
+                        directory_ids[directory.path],
+                        directory,
+                        file,
+                        audio,
+                        state,
                     )
-                    state.seen_songs.add(song_id)
                 await self._write_disc_titles(session)
+                await self._hand_over_annotations(session)
                 self.stats.files_read += len(chunk)
                 await self._save_progress(session)
                 await session.commit()
 
         async with self.db.session() as session:
             await self._mark_missing(session, folder, state)
+            await self._hand_over_annotations(session)
             await self._save_progress(session)
             await session.commit()
 
@@ -296,15 +312,23 @@ class _ScanRun:
 
     async def _load_state(self, session: AsyncSession, folder: MusicFolder) -> _FolderState:
         songs = await session.execute(
-            select(Song.id, Song.path, Song.size, Song.file_mtime, Song.missing_since).where(
-                Song.music_folder_id == folder.id
-            )
+            select(
+                Song.id,
+                Song.path,
+                Song.size,
+                Song.file_mtime,
+                Song.missing_since,
+                Song.album_id,
+            ).where(Song.music_folder_id == folder.id)
         )
         directories = await session.execute(
             select(Directory.id, Directory.path).where(Directory.music_folder_id == folder.id)
         )
         return _FolderState(
-            songs={path: (id_, size, mtime, missing) for id_, path, size, mtime, missing in songs},
+            songs={
+                path: (id_, size, mtime, missing, album_id)
+                for id_, path, size, mtime, missing, album_id in songs
+            },
             directories={path: id_ for id_, path in directories},
         )
 
@@ -441,6 +465,57 @@ class _ScanRun:
 
     # --- songs, albums, artists, genres -----------------------------------
 
+    async def _write_file(
+        self,
+        session: AsyncSession,
+        folder: MusicFolder,
+        directory_id: uuid.UUID,
+        directory: DirectoryEntry,
+        file: FileEntry,
+        audio: AudioFile,
+        state: _FolderState,
+    ) -> None:
+        """Writes one file in its own savepoint: one the database refuses is skipped,
+        without losing the others."""
+        known = state.songs.get(file.path)
+        added, updated = self.stats.added, self.stats.updated
+        try:
+            async with session.begin_nested():
+                song_id, album_id = await self._write_song(
+                    session, folder, directory_id, directory, file, audio
+                )
+        except (StatementError, ValueError) as error:
+            if isinstance(error, DBAPIError) and error.connection_invalidated:
+                raise  # the database is gone, not a problem of this file
+            logger.warning("Cannot store %s, skipped: %s", file.path, error)
+            self.stats.added, self.stats.updated = added, updated
+            # Rows written with it were rolled back: forget their ids.
+            self.artists.clear()
+            self.albums.clear()
+            self.genres.clear()
+            if known:
+                state.seen_songs.add(known[0])  # its file is there: not missing
+            return
+        state.seen_songs.add(song_id)
+        if known and known[4] != album_id:
+            self.left_albums.setdefault(known[4], Counter())[album_id] += 1
+
+    async def _hand_over_annotations(self, session: AsyncSession) -> None:
+        """Albums left by their last song: their stars, ratings and play counts go to the
+        album most of their songs are now in."""
+        if not self.left_albums:
+            return
+        still_used = set(
+            await session.scalars(
+                select(Song.album_id)
+                .where(Song.album_id.in_(self.left_albums), Song.missing_since.is_(None))
+                .distinct()
+            )
+        )
+        for album_id in [a for a in self.left_albums if a not in still_used]:
+            ((successor, _),) = self.left_albums.pop(album_id).most_common(1)
+            await annotations.move_album(session, album_id, successor)
+
     async def _write_song(
         self,
         session: AsyncSession,
@@ -449,7 +524,8 @@ class _ScanRun:
         directory: DirectoryEntry,
         file: FileEntry,
         audio: AudioFile,
-    ) -> uuid.UUID:
+    ) -> tuple[uuid.UUID, uuid.UUID]:
+        """The ids of the song and of its album."""
         tags, info = audio.tags, audio.info
         title = tags.title or Path(file.path).stem
 
@@ -570,7 +646,7 @@ class _ScanRun:
                     for i, g in enumerate(genre_ids)
                 ],
             )
-        return song_id
+        return song_id, album_id
 
     async def _artist(
         self, session: AsyncSession, name: str, mbz_id: str | None, sort_name: str | None
@@ -661,7 +737,10 @@ class _ScanRun:
         ).returning(Album.id, Album.disc_titles)
         album_id, disc_titles = (await session.execute(statement)).one()
         self.albums[key] = album_id
-        self.disc_titles[album_id] = {int(d["disc"]): str(d["title"]) for d in disc_titles}
+        self.disc_titles[album_id] = {
+            **{int(d["disc"]): str(d["title"]) for d in disc_titles},
+            **self.disc_titles.get(album_id, {}),  # found by this scan, maybe not saved yet
+        }
 
         await session.execute(delete(AlbumArtist).where(AlbumArtist.album_id == album_id))
         await session.execute(

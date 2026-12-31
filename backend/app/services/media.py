@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import io
+import logging
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,10 +12,13 @@ from PIL import Image
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.files import write_atomic
 from app.models import Album, AlbumArtist, AppUser, Artist, Artwork, MusicFolder, Song
 from app.scanner.formats import IMAGE_CONTENT_TYPES, suffix_of
 from app.scanner.tags import extract_picture
 from app.services import artist_info, browsing
+
+logger = logging.getLogger(__name__)
 
 MAX_COVER_SIZE = 2048
 
@@ -130,6 +134,21 @@ def _resize(data: bytes, size: int) -> bytes:
         return output.getvalue()
 
 
+def _cached(path: Path) -> CoverImage | None:
+    try:
+        return CoverImage(path.read_bytes(), "image/jpeg")
+    except OSError:  # not there (or, on Windows, being written right now)
+        return None
+
+
+def _cache(path: Path, data: bytes) -> CoverImage:
+    try:
+        write_atomic(path, data)
+    except OSError as error:  # only a cache: the image is served all the same
+        logger.warning("Cannot cache a resized cover: %s", error)
+    return CoverImage(data, "image/jpeg")
+
+
 def _cover_bytes(
     artwork: Artwork, root: str, size: int | None, cache_dir: Path
 ) -> CoverImage | None:
@@ -139,8 +158,8 @@ def _cover_bytes(
     # The cache key includes the source mtime, so a changed cover is picked up.
     key = hashlib.sha1(f"{artwork.id}:{artwork.mtime.isoformat()}:{size}".encode()).hexdigest()
     cached = cache_dir / f"{key}.jpg"
-    if cached.is_file():
-        return CoverImage(cached.read_bytes(), "image/jpeg")
+    if (found := _cached(cached)) is not None:
+        return found
     original = _read_artwork(artwork, root)
     if original is None:
         return None
@@ -148,11 +167,7 @@ def _cover_bytes(
         resized = _resize(original[0], size)
     except OSError:  # not an image Pillow can read: serve it as is
         return CoverImage(*original)
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    temporary = cached.with_suffix(".tmp")
-    temporary.write_bytes(resized)
-    temporary.replace(cached)
-    return CoverImage(resized, "image/jpeg")
+    return _cache(cached, resized)
 
 
 def _picture_bytes(
@@ -167,17 +182,13 @@ def _picture_bytes(
         return CoverImage(original, content_type)
     key = hashlib.sha1(f"artist:{path.name}:{version}:{size}".encode()).hexdigest()
     cached = cache_dir / f"{key}.jpg"
-    if cached.is_file():
-        return CoverImage(cached.read_bytes(), "image/jpeg")
+    if (found := _cached(cached)) is not None:
+        return found
     try:
         resized = _resize(original, size)
     except OSError:
         return CoverImage(original, content_type)
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    temporary = cached.with_suffix(".tmp")
-    temporary.write_bytes(resized)
-    temporary.replace(cached)
-    return CoverImage(resized, "image/jpeg")
+    return _cache(cached, resized)
 
 
 # Artist picture ids given to the web UI: "ar-<artist id>-<version>", so a new picture

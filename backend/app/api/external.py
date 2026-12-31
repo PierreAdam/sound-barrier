@@ -9,10 +9,11 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 
 from app.api.deps import AdminCaller, ApiModel, CurrentCaller, DbSession, cipher
 from app.core.config import Settings
-from app.external import ExternalServiceError, books, fanart, musicbrainz
-from app.external.lastfm import InvalidApiKeyError, LastFm
+from app.core.db import release
+from app.external import ExternalServiceError, books, fanart, listenbrainz, musicbrainz
+from app.external.lastfm import InvalidApiKeyError, LastFm, ProRequiredError
 from app.external.pictures import PROVIDERS
-from app.services import artist_info, media, server_settings, top_songs
+from app.services import artist_info, discoveries, media, server_settings, top_songs
 from app.services.browsing import SongEntry
 from app.services.discography import TrackAlbums
 from app.subsonic import mappers
@@ -32,24 +33,27 @@ def _pictures_dir(request: Request) -> Path:
 # --- settings -------------------------------------------------------------------------
 
 
-class PictureSource(ApiModel):
-    id: str
-    label: str
-    needs_key: str | None = None  # e.g. "fanart": usable once that key is set
-
-
 class ExternalSettingsOut(ApiModel):
+    """The provider of each feature, and which providers have their key."""
+
     lastfm_key_set: bool  # the keys themselves are never sent back
+    lastfm_pro_required: bool  # Last.fm refuses the key: its owner has no Pro subscription
     fanart_key_set: bool
+    listenbrainz_token_set: bool
+    biography_source: server_settings.BiographySource
     picture_source: str  # "none" or a provider id
-    picture_sources: list[PictureSource]
-    musicbrainz: bool  # discographies ("Missing albums"), audiobook editions (import review)
+    similar_source: server_settings.DiscoverySource
+    top_songs_source: server_settings.DiscoverySource
+    album_notes_source: server_settings.AlbumNotesSource
+    cover_sources: list[server_settings.CoverSource]
+    musicbrainz: bool  # discographies ("Missing albums", new releases)
     lrclib: bool  # song lyrics
     # Audiobook / podcast import review lookups.
     audible: bool
     audible_region: str
     audible_regions: list[str]
     open_library: bool
+    musicbrainz_books: bool
     itunes: bool
     dashcast: bool  # the server player's Now playing screen on a Chromecast, through DashCast
 
@@ -58,48 +62,72 @@ class ExternalSettingsIn(ApiModel):
     # None: keep the stored key; "": remove it; else the new key (checked with Last.fm).
     lastfm_key: str | None = None
     fanart_key: str | None = None  # same: None keeps it, "" removes it
-    picture_source: str = "deezer"
-    musicbrainz: bool | None = None  # None keeps the current choice
-    lrclib: bool | None = None  # same
-    audible: bool | None = None  # same
+    listenbrainz_token: str | None = None  # same
+    # The rest: None keeps the current choice. A provider may be chosen before its key is set.
+    biography_source: server_settings.BiographySource | None = None
+    picture_source: str | None = None
+    similar_source: server_settings.DiscoverySource | None = None
+    top_songs_source: server_settings.DiscoverySource | None = None
+    album_notes_source: server_settings.AlbumNotesSource | None = None
+    cover_sources: list[server_settings.CoverSource] | None = None
+    musicbrainz: bool | None = None
+    lrclib: bool | None = None
+    audible: bool | None = None
     audible_region: str | None = None
     open_library: bool | None = None
+    musicbrainz_books: bool | None = None
     itunes: bool | None = None
-    dashcast: bool | None = None  # None keeps the current choice
+    dashcast: bool | None = None
 
 
-def _settings_out(settings: server_settings.ExternalServices) -> ExternalSettingsOut:
+# Saved as they are when given.
+_CHOICES = (
+    "biography_source",
+    "picture_source",
+    "similar_source",
+    "top_songs_source",
+    "album_notes_source",
+    "cover_sources",
+    "musicbrainz",
+    "lrclib",
+    "audible",
+    "audible_region",
+    "open_library",
+    "musicbrainz_books",
+    "itunes",
+    "dashcast",
+)
+
+
+async def _settings_out(
+    session: DbSession, settings: server_settings.ExternalServices
+) -> ExternalSettingsOut:
+    lastfm = await server_settings.get_lastfm_status(session)
     return ExternalSettingsOut(
         lastfm_key_set=settings.lastfm_key_enc is not None,
+        lastfm_pro_required=settings.lastfm_key_enc is not None and lastfm.pro_required,
         fanart_key_set=settings.fanart_key_enc is not None,
-        picture_source=settings.picture_source,
-        musicbrainz=settings.musicbrainz,
-        lrclib=settings.lrclib,
-        audible=settings.audible,
-        audible_region=settings.audible_region,
+        listenbrainz_token_set=settings.listenbrainz_token_enc is not None,
         audible_regions=list(books.AUDIBLE_REGIONS),
-        open_library=settings.open_library,
-        itunes=settings.itunes,
-        dashcast=settings.dashcast,
-        picture_sources=[PictureSource(id="none", label="None")]
-        + [
-            PictureSource(id=p.id, label=p.label, needs_key=p.needs_key) for p in PROVIDERS.values()
-        ],
+        **settings.model_dump(include=set(_CHOICES)),
     )
 
 
 @router.get("/external/settings")
 async def get_external_settings(_: AdminCaller, session: DbSession) -> ExternalSettingsOut:
-    return _settings_out(await server_settings.get_external_services(session))
+    return await _settings_out(session, await server_settings.get_external_services(session))
 
 
 @router.put("/external/settings")
 async def set_external_settings(
     body: ExternalSettingsIn, request: Request, _: AdminCaller, session: DbSession
 ) -> ExternalSettingsOut:
-    if body.picture_source != "none" and body.picture_source not in PROVIDERS:
+    if body.picture_source not in (None, "none", *PROVIDERS):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown picture source")
+    if body.audible_region not in (None, *books.AUDIBLE_REGIONS):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown Audible region")
     settings = await server_settings.get_external_services(session)
+    await release(session)  # the keys are checked online
     if body.lastfm_key is not None:
         key = body.lastfm_key.strip()
         if key:
@@ -109,11 +137,19 @@ async def set_external_settings(
                 raise HTTPException(
                     status.HTTP_400_BAD_REQUEST, "Last.fm refused this API key"
                 ) from None
+            except ProRequiredError:
+                raise HTTPException(
+                    status.HTTP_400_BAD_REQUEST,
+                    "This key works, but the Last.fm account that owns it has no Pro "
+                    "subscription: Last.fm requires one since December 2026",
+                ) from None
             except ExternalServiceError as error:
                 raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(error)) from None
             settings.lastfm_key_enc = cipher(request).encrypt(key).decode()
         else:
             settings.lastfm_key_enc = None
+        await server_settings.set_lastfm_status(session, server_settings.LastFmStatus())
+        await release(session)  # another key may be checked online
     if body.fanart_key is not None:
         key = body.fanart_key.strip()
         if key:
@@ -126,33 +162,32 @@ async def set_external_settings(
             except ExternalServiceError as error:
                 raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(error)) from None
             settings.fanart_key_enc = cipher(request).encrypt(key).decode()
+            await artist_info.retry_pictures(session)
+            await release(session)
         else:
             settings.fanart_key_enc = None
-    provider = PROVIDERS.get(body.picture_source)
-    if (
-        provider is not None
-        and provider.needs_key == fanart.KEY_NAME
-        and not settings.fanart_key_enc
-    ):
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST, f"{provider.label} needs its API key first"
-        )
-    settings.picture_source = body.picture_source
-    if body.musicbrainz is not None:
-        settings.musicbrainz = body.musicbrainz
-    if body.lrclib is not None:
-        settings.lrclib = body.lrclib
-    if body.audible_region is not None:
-        if body.audible_region not in books.AUDIBLE_REGIONS:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown Audible region")
-        settings.audible_region = body.audible_region
-    for name in ("audible", "open_library", "itunes", "dashcast"):
+    if body.listenbrainz_token is not None:
+        token = body.listenbrainz_token.strip()
+        if token:
+            try:
+                await listenbrainz.check_token(_http(request), token)
+            except listenbrainz.InvalidTokenError as error:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, str(error)) from None
+            except ExternalServiceError as error:
+                raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(error)) from None
+            settings.listenbrainz_token_enc = cipher(request).encrypt(token).decode()
+            await discoveries.retry_failed(session)
+        else:
+            settings.listenbrainz_token_enc = None
+    if body.picture_source not in (None, settings.picture_source):
+        await artist_info.retry_pictures(session)
+    for name in _CHOICES:
         value = getattr(body, name)
         if value is not None:
             setattr(settings, name, value)
     await server_settings.set_external_services(session, settings)
     await session.commit()
-    return _settings_out(settings)
+    return await _settings_out(session, settings)
 
 
 # --- artist information ---------------------------------------------------------------
@@ -164,6 +199,15 @@ class SimilarArtistOut(ApiModel):
     mbid: str | None = None  # MusicBrainz artist id (to open its page outside the library)
 
 
+class CreditOut(ApiModel):
+    source: str  # "listenbrainz" or "lastfm"
+    url: str | None  # the artist's page there
+
+
+def credit_out(credit: discoveries.Credit | None) -> CreditOut | None:
+    return CreditOut(source=credit.source, url=credit.url) if credit else None
+
+
 class PictureOut(ApiModel):
     source: str  # e.g. "Deezer"
     page_url: str | None
@@ -172,12 +216,12 @@ class PictureOut(ApiModel):
 
 class TopSongOut(ApiModel):
     song: dict[str, Any]  # Subsonic JSON format ("Child")
-    listeners: int  # on Last.fm
+    listeners: int
 
 
 class TopTrackOut(ApiModel):
     title: str
-    listeners: int  # on Last.fm
+    listeners: int
     song: dict[str, Any] | None  # the library's song (Subsonic "Child"), None: not owned
 
 
@@ -186,9 +230,13 @@ class ArtistInfoOut(ApiModel):
     lastfm_url: str | None
     summary: str | None
     biography: str | None
-    similar: list[SimilarArtistOut]
+    biography_source: str | None  # "wikipedia" or "lastfm", to credit (with its page)
+    biography_url: str | None
+    similar: list[SimilarArtistOut]  # the most similar ones, and the others of the library
+    similar_credit: CreditOut | None
     top_songs: list[TopSongOut]  # songs of the library, most popular first
-    top_tracks: list[TopTrackOut]  # Last.fm's top 10, owned or not ("Show all")
+    top_tracks: list[TopTrackOut]  # the top 10, owned or not ("Show all")
+    top_tracks_credit: CreditOut | None  # also of `top_songs`
     picture: PictureOut | None
     error: str | None  # admins only: why information is missing
 
@@ -220,11 +268,16 @@ async def _info(
     return ArtistInfoOut(
         lastfm_configured=details.lastfm_configured,
         lastfm_url=details.lastfm_url,
-        summary=details.summary,
-        biography=details.biography,
+        summary=details.biography.summary,
+        biography=details.biography.text,
+        biography_source=details.biography.source,
+        biography_url=details.biography.url,
         similar=[
-            SimilarArtistOut(name=s.name, id=s.artist_id, mbid=s.mbid) for s in details.similar
+            SimilarArtistOut(name=s.name, id=s.artist_id, mbid=s.mbid)
+            for s in artist_info.similar_shown(details.similar)
         ],
+        similar_credit=credit_out(details.similar_credit),
+        top_tracks_credit=credit_out(details.top_tracks_credit),
         top_songs=[
             TopSongOut(song=_song_json(entry), listeners=listeners)
             for entry, listeners in zip(details.top_songs, details.top_songs_listeners, strict=True)

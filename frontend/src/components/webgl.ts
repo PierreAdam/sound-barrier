@@ -23,8 +23,8 @@ vec3 hue(vec3 c, float s) { const vec3 k = vec3(0.57735); float co = cos(s); ret
 
 const VERTEX = "attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }";
 
-/** The fragment shader compiled and linked with the full-canvas vertex shader (null: it failed, logged). */
-export function linkProgram(gl: WebGLRenderingContext, fragment: string, label: string): WebGLProgram | null {
+/** The fragment shader compiled and linked with the vertex shader, by default the full-canvas one (null: it failed, logged). */
+export function linkProgram(gl: WebGLRenderingContext, fragment: string, label: string, vertex = VERTEX): WebGLProgram | null {
   const shader = (type: number, source: string) => {
     const created = gl.createShader(type);
     if (!created) return null;
@@ -36,13 +36,15 @@ export function linkProgram(gl: WebGLRenderingContext, fragment: string, label: 
     }
     return created;
   };
-  const vertexShader = shader(gl.VERTEX_SHADER, VERTEX);
+  const vertexShader = shader(gl.VERTEX_SHADER, vertex);
   const fragmentShader = shader(gl.FRAGMENT_SHADER, fragment);
   const program = gl.createProgram();
   if (!vertexShader || !fragmentShader || !program) return null;
   gl.attachShader(program, vertexShader);
   gl.attachShader(program, fragmentShader);
   gl.linkProgram(program);
+  gl.deleteShader(vertexShader); // freed with the program
+  gl.deleteShader(fragmentShader);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     console.error(`${label} program:`, gl.getProgramInfoLog(program));
     return null;
